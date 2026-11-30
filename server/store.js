@@ -1,0 +1,61 @@
+// 极简 JSON 文件存储：data/db.json，原子写入（tmp + rename）
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+
+const DEFAULT_DB = {
+  lists: [
+    { id: 'l_default', name: '默认收藏', createdAt: new Date().toISOString(), groups: [] }
+  ],
+  worlds: [],
+  settings: { vrchat: null }
+};
+
+let db = null;
+
+function ensureDir() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+export function load() {
+  ensureDir();
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      db = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      // 兜底：缺失的键补默认值
+      if (!Array.isArray(db.lists)) db.lists = JSON.parse(JSON.stringify(DEFAULT_DB.lists));
+      if (!Array.isArray(db.worlds)) db.worlds = [];
+      if (!db.settings || typeof db.settings !== 'object') db.settings = { vrchat: null };
+      // 列表补 groups（一级子分组）字段；world 补 groupId
+      db.lists.forEach((l) => { if (!Array.isArray(l.groups)) l.groups = []; });
+      db.worlds.forEach((w) => { if (w.groupId === undefined) w.groupId = null; });
+    } catch (err) {
+      console.error('[store] db.json 解析失败，使用默认数据:', err.message);
+      db = JSON.parse(JSON.stringify(DEFAULT_DB));
+    }
+  } else {
+    db = JSON.parse(JSON.stringify(DEFAULT_DB));
+    save();
+  }
+  return db;
+}
+
+export function get() {
+  if (!db) load();
+  return db;
+}
+
+export function save() {
+  ensureDir();
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf-8');
+  fs.renameSync(tmp, DB_FILE);
+}
+
+export function genId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}

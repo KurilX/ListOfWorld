@@ -1,0 +1,429 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as store from './store.js';
+import { fetchWorldInfo, parseWorldId } from './scraper.js';
+import * as vrchat from './vrchat.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 5182);
+
+const app = express();
+app.use(express.json());
+
+store.load();
+
+// ---------- lists ----------
+app.get('/api/lists', (req, res) => {
+  const db = store.get();
+  res.json(db.lists);
+});
+
+app.post('/api/lists', (req, res) => {
+  const name = (req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: '列表名称不能为空' });
+  const db = store.get();
+  const list = { id: store.genId('l'), name, createdAt: new Date().toISOString() };
+  db.lists.push(list);
+  store.save();
+  res.status(201).json(list);
+});
+
+app.patch('/api/lists/:id', (req, res) => {
+  const db = store.get();
+  const list = db.lists.find((l) => l.id === req.params.id);
+  if (!list) return res.status(404).json({ error: '列表不存在' });
+  const name = (req.body?.name ?? '').trim();
+  if (!name) return res.status(400).json({ error: '列表名称不能为空' });
+  list.name = name;
+  store.save();
+  res.json(list);
+});
+
+app.delete('/api/lists/:id', (req, res) => {
+  const db = store.get();
+  const idx = db.lists.findIndex((l) => l.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: '列表不存在' });
+  if (db.lists.length <= 1) return res.status(400).json({ error: '至少保留一个列表' });
+  const [removed] = db.lists.splice(idx, 1);
+  db.worlds = db.worlds.filter((w) => w.listId !== removed.id);
+  store.save();
+  res.json({ ok: true });
+});
+
+// ---------- worlds ----------
+app.get('/api/worlds', (req, res) => {
+  const db = store.get();
+  let worlds = db.worlds;
+  if (req.query.listId) worlds = worlds.filter((w) => w.listId === req.query.listId);
+  res.json(worlds);
+});
+
+// 从 VRChat 链接预览情报（不落库，供「添加」弹窗自动填充）
+app.post('/api/fetch-preview', async (req, res) => {
+  const input = (req.body?.url || '').trim();
+  if (!input) return res.status(400).json({ error: '请填写世界链接' });
+  if (!parseWorldId(input)) {
+    return res.status(400).json({ error: '链接格式不对，形如 https://vrchat.com/world/wrld_xxx' });
+  }
+  try {
+    const info = await fetchWorldInfo(input);
+    res.json(info);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.post('/api/worlds', async (req, res) => {
+  const db = store.get();
+  const { listId, groupId, url, name, description, imageUrl, authorName, capacity, releaseStatus, note, tags } = req.body || {};
+
+  const list = db.lists.find((l) => l.id === listId);
+  if (!list) return res.status(400).json({ error: '请选择有效列表' });
+  if (!url || !parseWorldId(url)) {
+    return res.status(400).json({ error: '世界链接无效，形如 https://vrchat.com/world/wrld_xxx' });
+  }
+
+  const worldId = parseWorldId(url);
+  const dup = db.worlds.find((w) => w.worldId === worldId);
+  if (dup) return res.status(409).json({ error: `该世界已在「${db.lists.find((l) => l.id === dup.listId)?.name || '其他'}」列表中` });
+
+  // 名称 + 情报字段都为空时才走抓取（搜索收藏/手填场景不需要再抓）
+  let info = null;
+  const manualName = (name || '').trim();
+  const hasInfo = !!(description || '').toString().trim() || !!(imageUrl || '').toString().trim() || !!authorName;
+  if (!manualName && !hasInfo) {
+    try {
+      info = await fetchWorldInfo(url);
+    } catch (err) {
+      return res.status(502).json({ error: `自动抓取失败：${err.message}；可手填名称后重试` });
+    }
+  }
+
+  // tags 合并去重：请求带的 tags（搜索透传/手动输入）优先，抓取到的官方 tags 补充在后
+  const mergedTags = [
+    ...(Array.isArray(tags) ? tags.filter(Boolean) : []),
+    ...((info?.tags || []).filter(Boolean))
+  ].map((t) => String(t).trim()).filter((t, i, arr) => t && arr.indexOf(t) === i);
+
+  const now = new Date().toISOString();
+  const world = {
+    id: store.genId('w'),
+    listId,
+    groupId: (groupId && list.groups?.find((g) => g.id === groupId)) ? groupId : null,
+    worldId,
+    url: info?.worldUrl || `https://vrchat.com/world/${worldId}`,
+    name: manualName || info?.name || worldId,
+    description: (description ?? '').toString().trim() || info?.description || '',
+    imageUrl: (imageUrl ?? '').toString().trim() || info?.imageUrl || '',
+    authorName: (authorName || '').trim() || info?.authorName || '',
+    capacity: capacity ?? info?.capacity ?? null,
+    releaseStatus: releaseStatus === 'private' || releaseStatus === 'public'
+      ? releaseStatus
+      : (info?.releaseStatus || 'public'),
+    note: (note || '').trim(),
+    tags: mergedTags,
+    source: info?.source || 'passed-through',
+    createdAt: now,
+    updatedAt: now
+  };
+  db.worlds.push(world);
+  store.save();
+  res.status(201).json(world);
+});
+
+// 批量导入：{ listId, text }，text 为多行世界 URL/ID（自动去重行）
+app.post('/api/worlds/import-bulk', async (req, res) => {
+  const db = store.get();
+  const { listId, text } = req.body || {};
+  if (!listId || !db.lists.find((l) => l.id === listId)) {
+    return res.status(400).json({ error: '请选择有效列表' });
+  }
+  if (!text || !text.trim()) {
+    return res.status(400).json({ error: '请粘贴至少一行世界链接' });
+  }
+
+  // 提取所有 wrld_/world_ ID（容忍混在文字里的链接）
+  const ids = [...new Set((String(text).match(/(?:wrld|world)_[\w-]+/g) || []))];
+  if (!ids.length) {
+    return res.status(400).json({ error: '没有识别到任何世界 ID（形如 wrld_xxx）' });
+  }
+
+  const results = { imported: [], duplicates: [], failed: [] };
+  for (const worldId of ids) {
+    const dup = db.worlds.find((w) => w.worldId === worldId);
+    if (dup) {
+      results.duplicates.push({ worldId, name: dup.name });
+      continue;
+    }
+    try {
+      const info = await fetchWorldInfo(worldId);
+      const now = new Date().toISOString();
+      const world = {
+        id: store.genId('w'),
+        listId,
+        worldId,
+        url: info.worldUrl,
+        name: info.name || worldId,
+        description: info.description || '',
+        imageUrl: info.imageUrl || '',
+        authorName: info.authorName || '',
+        capacity: info.capacity ?? null,
+        releaseStatus: info.releaseStatus || 'public',
+        note: '',
+        tags: (info.tags || []).filter(Boolean),
+        source: info.source || 'imported',
+        createdAt: now,
+        updatedAt: now
+      };
+      db.worlds.push(world);
+      results.imported.push({ worldId, name: world.name, imageUrl: world.imageUrl, releaseStatus: world.releaseStatus });
+    } catch (err) {
+      results.failed.push({ worldId, error: err.message });
+    }
+  }
+  store.save();
+  res.json({ total: ids.length, ...results });
+});
+
+app.get('/api/vrchat/favorites', async (req, res) => {
+  try {
+    res.json(await vrchat.listFavorites());
+  } catch (err) {
+    res.status(err.message.includes('过期') || err.message.includes('未登录') ? 401 : 502).json({ error: err.message });
+  }
+});
+
+// 一键导入官方收藏夹：按官方收藏夹分组映射为「子分组」，逐个抓取情报入库（重复跳过），串行限速
+app.post('/api/worlds/import-favorites', async (req, res) => {
+  const db = store.get();
+  const { listId } = req.body || {};
+  const list = db.lists.find((l) => l.id === listId);
+  if (!list) return res.status(400).json({ error: '请选择有效列表' });
+
+  let fav;
+  try {
+    fav = await vrchat.listFavorites();
+  } catch (err) {
+    return res.status(err.message.includes('过期') || err.message.includes('未登录') ? 401 : 502).json({ error: err.message });
+  }
+
+  // 在目标列表下建立/复用与官方收藏夹同名的子分组
+  const groupMap = {}; // groupKey -> groupId
+  for (const g of fav.groups) {
+    const existing = list.groups.find((x) => x.name === g.name);
+    if (existing) {
+      groupMap[g.key] = existing.id;
+    } else {
+      const ng = { id: store.genId('g'), name: g.name, createdAt: new Date().toISOString() };
+      list.groups.push(ng);
+      groupMap[g.key] = ng.id;
+    }
+  }
+  store.save();
+
+  const results = { total: fav.total, groups: fav.groups.map((g) => ({ name: g.name, count: g.count })), imported: [], duplicates: [], failed: [] };
+  // 官方接口返回顺序 = 官网页面顺序（第一个是最近收藏的）。官方条目没有时间戳，
+  // 用导入基准时间逐条倒拨 1 秒，使「最新添加」排序还原官方页面顺序。
+  const baseTime = Date.now();
+  let seq = 0;
+  for (const g of fav.groups) {
+    for (const worldId of g.worldIds) {
+      const dup = db.worlds.find((w) => w.worldId === worldId);
+      if (dup) {
+        results.duplicates.push({ worldId, name: dup.name });
+        continue;
+      }
+      try {
+        const info = await fetchWorldInfo(worldId);
+        const t = new Date(baseTime - seq * 1000).toISOString(); // 官方序越靠前 → createdAt 越大
+        seq += 1;
+        const world = {
+          id: store.genId('w'),
+          listId,
+          groupId: groupMap[g.key] || null,
+          worldId,
+          url: info.worldUrl,
+          name: info.name || worldId,
+          description: info.description || '',
+          imageUrl: info.imageUrl || '',
+          authorName: info.authorName || '',
+          capacity: info.capacity ?? null,
+          releaseStatus: info.releaseStatus || 'public',
+          note: '',
+          tags: (info.tags || []).filter(Boolean),
+          source: 'favorites-import',
+          createdAt: t,
+          updatedAt: t
+        };
+        db.worlds.push(world);
+        results.imported.push({ worldId, name: world.name, releaseStatus: world.releaseStatus, group: g.name });
+        await new Promise((r) => setTimeout(r, 120)); // 简单限速
+      } catch (err) {
+        results.failed.push({ worldId, error: err.message });
+      }
+    }
+  }
+  store.save();
+  res.json(results);
+});
+
+// 创建子分组
+app.post('/api/lists/:id/groups', (req, res) => {
+  const db = store.get();
+  const list = db.lists.find((l) => l.id === req.params.id);
+  if (!list) return res.status(404).json({ error: '列表不存在' });
+  const name = (req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: '分组名称不能为空' });
+  if (!Array.isArray(list.groups)) list.groups = [];
+  if (list.groups.find((g) => g.name === name)) return res.status(409).json({ error: '同名分组已存在' });
+  const group = { id: store.genId('g'), name, createdAt: new Date().toISOString() };
+  list.groups.push(group);
+  store.save();
+  res.status(201).json(group);
+});
+
+app.patch('/api/lists/:id/groups/:gid', (req, res) => {
+  const db = store.get();
+  const list = db.lists.find((l) => l.id === req.params.id);
+  if (!list) return res.status(404).json({ error: '列表不存在' });
+  const group = (list.groups || []).find((g) => g.id === req.params.gid);
+  if (!group) return res.status(404).json({ error: '分组不存在' });
+  const name = (req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: '分组名称不能为空' });
+  group.name = name;
+  store.save();
+  res.json(group);
+});
+
+app.delete('/api/lists/:id/groups/:gid', (req, res) => {
+  const db = store.get();
+  const list = db.lists.find((l) => l.id === req.params.id);
+  if (!list) return res.status(404).json({ error: '列表不存在' });
+  const before = (list.groups || []).length;
+  list.groups = (list.groups || []).filter((g) => g.id !== req.params.gid);
+  if (list.groups.length === before) return res.status(404).json({ error: '分组不存在' });
+  // 组内世界回落到无分组（不删除世界本体）
+  db.worlds.forEach((w) => { if (w.groupId === req.params.gid) w.groupId = null; });
+  store.save();
+  res.json({ ok: true });
+});
+
+app.patch('/api/worlds/:id', (req, res) => {
+  const db = store.get();
+  const world = db.worlds.find((w) => w.id === req.params.id);
+  if (!world) return res.status(404).json({ error: '世界不存在' });
+
+  const b = req.body || {};
+  if (b.listId !== undefined) {
+    if (!db.lists.find((l) => l.id === b.listId)) return res.status(400).json({ error: '目标列表不存在' });
+    world.listId = b.listId;
+  }
+  if (b.groupId !== undefined) {
+    // groupId 为 null 表示移出分组；非空需属于该世界所在列表的分组
+    if (b.groupId !== null) {
+      const list = db.lists.find((l) => l.id === world.listId);
+      if (!list || !(list.groups || []).find((g) => g.id === b.groupId)) {
+        return res.status(400).json({ error: '目标分组不存在' });
+      }
+    }
+    world.groupId = b.groupId;
+  }
+  if (b.name !== undefined) world.name = String(b.name).trim() || world.name;
+  if (b.description !== undefined) world.description = String(b.description);
+  if (b.imageUrl !== undefined) world.imageUrl = String(b.imageUrl).trim();
+  if (b.note !== undefined) world.note = String(b.note).trim();
+  if (b.tags !== undefined && Array.isArray(b.tags)) world.tags = b.tags.filter(Boolean);
+  world.updatedAt = new Date().toISOString();
+  store.save();
+  res.json(world);
+});
+
+// 重新抓取情报
+app.post('/api/worlds/:id/refresh', async (req, res) => {
+  const db = store.get();
+  const world = db.worlds.find((w) => w.id === req.params.id);
+  if (!world) return res.status(404).json({ error: '世界不存在' });
+  try {
+    const info = await fetchWorldInfo(world.worldId);
+    world.name = info.name || world.name;
+    world.description = info.description || world.description;
+    world.imageUrl = info.imageUrl || world.imageUrl;
+    world.authorName = info.authorName || world.authorName;
+    world.capacity = info.capacity ?? world.capacity;
+    world.releaseStatus = info.releaseStatus || world.releaseStatus || 'public';
+    // 官方 tags 合并进现有 tags（去重）
+    const merged = [...(world.tags || []), ...(info.tags || [])]
+      .map((t) => String(t).trim()).filter((t, i, arr) => t && arr.indexOf(t) === i);
+    world.tags = merged;
+    world.source = info.source;
+    world.updatedAt = new Date().toISOString();
+    store.save();
+    res.json(world);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.delete('/api/worlds/:id', (req, res) => {
+  const db = store.get();
+  const idx = db.worlds.findIndex((w) => w.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: '世界不存在' });
+  db.worlds.splice(idx, 1);
+  store.save();
+  res.json({ ok: true });
+});
+
+// ---------- VRChat 账号登录 / 搜索代理 ----------
+app.get('/api/vrchat/status', async (req, res) => {
+  try { res.json(await vrchat.status()); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/vrchat/login', async (req, res) => {
+  const { username, password } = req.body || {};
+  if (!username || !password) return res.status(400).json({ error: '请填写账号与密码' });
+  try {
+    res.json(await vrchat.login(username, password));
+  } catch (err) {
+    res.status(401).json({ error: err.message });
+  }
+});
+
+app.post('/api/vrchat/2fa', async (req, res) => {
+  const { code } = req.body || {};
+  if (!code) return res.status(400).json({ error: '请填写验证码' });
+  try {
+    res.json(await vrchat.verify2fa(code));
+  } catch (err) {
+    res.status(401).json({ error: err.message });
+  }
+});
+
+app.post('/api/vrchat/logout', async (req, res) => {
+  try {
+    await vrchat.logout();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/vrchat/search', async (req, res) => {
+  const { search, sort, order, n, offset, releaseStatus } = req.query;
+  try {
+    res.json(await vrchat.searchWorlds({ search, sort, order, n, offset, releaseStatus }));
+  } catch (err) {
+    res.status(err.message.includes('过期') || err.message.includes('未登录') ? 401 : 502).json({ error: err.message });
+  }
+});
+
+app.use('/api', (req, res) => res.status(404).json({ error: '接口不存在' }));
+// ---------- 静态托管前端构建产物 ----------
+const distDir = path.join(__dirname, '..', 'web', 'dist');
+app.use(express.static(distDir));
+app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(distDir, 'index.html')));
+
+app.listen(PORT, () => {
+  console.log(`[server] VRChat 世界收藏站已启动: http://localhost:${PORT}`);
+});
