@@ -419,11 +419,30 @@ app.get('/api/vrchat/search', async (req, res) => {
 });
 
 app.use('/api', (req, res) => res.status(404).json({ error: '接口不存在' }));
-// ---------- 静态托管前端构建产物 ----------
-const distDir = path.join(__dirname, '..', 'web', 'dist');
+
+// ---------- 静态托管前端构建产物（支持 Electron 打包时外部传入目录） ----------
+const distDir = process.env.WEB_DIST_DIR || path.join(__dirname, '..', 'web', 'dist');
 app.use(express.static(distDir));
 app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(distDir, 'index.html')));
 
-app.listen(PORT, () => {
-  console.log(`[server] VRChat 世界收藏站已启动: http://localhost:${PORT}`);
-});
+// 导出 start({ port })：port=0 时随机端口，供 Electron 主进程拿真实端口；
+// 直接 node server/index.js 时保持原行为（固定 5182，console 提示）
+let serverInstance = null;
+export function start({ port = Number(process.env.PORT || 5182) } = {}) {
+  serverInstance = app.listen(port, () => {
+    const actual = serverInstance.address().port;
+    console.log(`[server] VRChat 世界收藏站已启动: http://localhost:${actual}`);
+  });
+  return {
+    get port() {
+      return serverInstance.address().port;
+    },
+    close: () => new Promise((resolve) => serverInstance.close(resolve))
+  };
+}
+
+// 直接运行时自动启动（被 Electron import 时不自动监听）
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isDirectRun) {
+  start();
+}

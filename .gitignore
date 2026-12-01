@@ -7,3 +7,5 @@ data/db.json.tmp
 
 data/*.bak-*
 web/dist/
+
+release/
