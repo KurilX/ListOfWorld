@@ -44,7 +44,7 @@ jobs:
         run: npm run build
 
       - name: Build electron app
-        run: npx electron-builder --win
+        run: npx electron-builder --win --publish never
 
       - name: Rename artifacts (test channel)
         if: steps.check.outputs.is_release == 'false'
