@@ -10,6 +10,21 @@ function cleanTags(rawTags) {
     .filter(Boolean);
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const input = document.createElement('input');
+    input.value = text;
+    document.body.appendChild(input);
+    input.select();
+    document.execCommand('copy');
+    document.body.removeChild(input);
+    return true;
+  }
+}
+
 function fmtDate(iso) {
   try {
     return new Date(iso).toLocaleString('zh-CN', {
@@ -20,26 +35,28 @@ function fmtDate(iso) {
 }
 
 export default function DetailModal({ world, listName, onEdit, onClose, showToast }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(null); // 'name' | 'author' | 'url' | null
+
+  function flash(key, msg) {
+    setCopied(key);
+    showToast(msg);
+    setTimeout(() => setCopied(null), 2000);
+  }
+
+  async function copyName() {
+    await copyText(world.name);
+    flash('name', '世界名已复制');
+  }
+
+  async function copyAuthor() {
+    if (!world.authorName) return showToast('该世界没有作者信息', 'error');
+    await copyText(world.authorName);
+    flash('author', '作者名已复制');
+  }
 
   async function copyUrl() {
-    try {
-      await navigator.clipboard.writeText(world.url);
-      setCopied(true);
-      showToast('链接已复制');
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // clipboard API 在非 https/权限场景可能不可用，降级 execCommand
-      const input = document.createElement('input');
-      input.value = world.url;
-      document.body.appendChild(input);
-      input.select();
-      document.execCommand('copy');
-      document.body.removeChild(input);
-      setCopied(true);
-      showToast('链接已复制');
-      setTimeout(() => setCopied(false), 2000);
-    }
+    await copyText(world.url);
+    flash('url', '链接已复制');
   }
 
   return (
@@ -54,11 +71,23 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
 
         <div className="detail-head">
           <h3 title={world.name}>{world.name}</h3>
-          <button className="close-x" onClick={onClose} title="关闭"><Icon name="close" size={15} /></button>
+          <div className="head-actions">
+            <button className="icon-btn" title="复制世界名" onClick={copyName}>
+              {copied === 'name' ? <Icon name="check" size={14} /> : <Icon name="copy" size={14} />}
+            </button>
+            <button className="close-x" onClick={onClose} title="关闭"><Icon name="close" size={15} /></button>
+          </div>
         </div>
 
         <div className="detail-meta">
-          {world.authorName && <span className="m"><Icon name="user" size={13} /> {world.authorName}</span>}
+          {world.authorName && (
+            <span className="m">
+              <Icon name="user" size={13} /> {world.authorName}
+              <button className="mini-copy" title="复制作者名" onClick={copyAuthor}>
+                {copied === 'author' ? <Icon name="check" size={11} /> : <Icon name="copy" size={11} />}
+              </button>
+            </span>
+          )}
           {world.capacity && <span className="m"><Icon name="users" size={13} /> 容量 ≤{world.capacity}</span>}
           <span className="m"><Icon name="calendar" size={13} /> 添加于 {fmtDate(world.createdAt)}</span>
           <span className="badge">{listName}</span>
@@ -70,7 +99,7 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
         {world.url && (
           <div className="url-row">
             <input readOnly value={world.url} onFocus={(e) => e.target.select()} />
-            <button className="btn sm" onClick={copyUrl}>{copied ? (<><Icon name="check" size={13} /> 已复制</>) : (<><Icon name="copy" size={13} /> 复制</>)}</button>
+            <button className="btn sm" onClick={copyUrl}>{copied === 'url' ? (<><Icon name="check" size={13} /> 已复制</>) : (<><Icon name="copy" size={13} /> 复制</>)}</button>
             <a className="btn sm" href={world.url} target="_blank" rel="noreferrer"><Icon name="external" size={13} /> 打开</a>
           </div>
         )}

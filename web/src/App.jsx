@@ -26,6 +26,19 @@ function fmtDate(iso) {
   } catch { return iso; }
 }
 
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const input = document.createElement('input');
+    input.value = text;
+    document.body.appendChild(input);
+    input.select();
+    document.execCommand('copy');
+    document.body.removeChild(input);
+  }
+}
+
 export default function App() {
   const [lists, setLists] = useState([]);
   const [worlds, setWorlds] = useState([]);
@@ -331,6 +344,15 @@ export default function App() {
                     <div className="card-foot">
                       <span className="badge">{listName(w.listId)}</span>
                       <span className="spacer" />
+                      <button className="icon-btn" title="复制世界名" onClick={async () => {
+                        await copyToClipboard(w.name);
+                        showToast('世界名已复制');
+                      }}><Icon name="copy" size={14} /></button>
+                      <button className="icon-btn" title="复制作者名" onClick={async () => {
+                        if (!w.authorName) return showToast('该世界没有作者信息', 'error');
+                        await copyToClipboard(w.authorName);
+                        showToast('作者名已复制');
+                      }}><Icon name="user" size={14} /></button>
                       <button className="icon-btn" title="编辑" onClick={() => setModal({ mode: 'edit', world: w })}><Icon name="edit" size={14} /></button>
                       <button className="icon-btn" title="重新抓取" onClick={() => refreshWorld(w)}><Icon name="refresh" size={14} /></button>
                       <button className="icon-btn danger" title="移除" onClick={() => deleteWorld(w)}><Icon name="trash" size={14} /></button>

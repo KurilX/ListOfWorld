@@ -1,0 +1,83 @@
+name: Build and Release
+
+# Two channels:
+#  1. push to main      -> auto build + prerelease (tag: vX.Y.Z-test.<run_number>)
+#  2. push tag vX.Y.Z   -> stable release (manual)
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Determine channel
+        id: check
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v*.*.* ]]; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            VER=$(node -p "require('./package.json').version")
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build electron app
+        run: npx electron-builder --win
+
+      - name: Rename artifacts (test channel)
+        if: steps.check.outputs.is_release == 'false'
+        shell: pwsh
+        run: |
+          $rn = "test.${{ github.run_number }}"
+          Get-ChildItem release -File | Where-Object { $_.Name -match '\.(exe|zip)$' } | ForEach-Object {
+            $new = if ($_.Name -match 'Setup') {
+              $_.Name -replace '\.exe$', ".$rn.exe"
+            } else {
+              $_.Name -replace '-win\.zip$', "-win-$rn.zip"
+            }
+            Rename-Item $_.FullName $new
+            Write-Host "renamed -> $new"
+          }
+
+      - name: Publish stable release
+        if: steps.check.outputs.is_release == 'true'
+        shell: bash
+        run: |
+          gh release create "v${{ steps.check.outputs.version }}"             --title "ListOfWorld v${{ steps.check.outputs.version }}"             --generate-notes             release/*.exe release/*.zip release/latest.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish test prerelease
+        if: steps.check.outputs.is_release == 'false'
+        shell: bash
+        run: |
+          TAG="v$(node -p "require('./package.json').version")-test.${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "Test build $TAG (run ${{ github.run_number }})" \
+            --prerelease \
+            --notes "Auto-built test build triggered by push to main (run ${{ github.run_number }}). Stable releases are the ones without -test suffix." \
+            release/*.exe release/*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
