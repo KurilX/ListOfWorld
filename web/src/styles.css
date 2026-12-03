@@ -268,6 +268,12 @@ body {
   grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
   gap: 18px;
 }
+/* 增量加载哨兵占满整行 */
+.load-more {
+  grid-column: 1 / -1;
+  text-align: center; padding: 18px 0 8px;
+  color: var(--text-3); font-size: 12px;
+}
 .card {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius-m); overflow: hidden;

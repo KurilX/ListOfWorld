@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './store.js';
@@ -9,6 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5182);
 
 const app = express();
+app.use(compression()); // gzip：JSON/静态资源压缩率通常 3-5 倍（必须最先注册）
 app.use(express.json());
 
 store.load();

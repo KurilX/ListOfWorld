@@ -7,6 +7,7 @@ import AccountModal from './AccountModal.jsx';
 import FavImportModal from './FavImportModal.jsx';
 import PromptDialog from './PromptDialog.jsx';
 import Icon from './Icon.jsx';
+import { thumbUrl } from './image-utils.js';
 
 const SORTS = [
   { key: 'createdAt-desc', label: '最新添加', cmp: (a, b) => b.createdAt.localeCompare(a.createdAt) },
@@ -115,6 +116,40 @@ export default function App() {
 
   const listName = (id) => lists.find((l) => l.id === id)?.name || '未知列表';
   const groupName = (gid) => activeListObj?.groups?.find((g) => g.id === gid)?.name || null;
+
+  // ---------- 增量渲染（性能） ----------
+  // 一次渲染 405 张卡片会产生近 1.9 万 DOM 节点、首屏 4~6 秒。
+  // 改为先渲染第一页，滚动到底部附近再追加，视觉上无缝。
+  const PAGE_SIZE = 60;
+  const [renderCount, setRenderCount] = useState(PAGE_SIZE);
+  const sentinelRef = useRef(null);
+
+  // 筛选/排序变化时重置分页
+  useEffect(() => {
+    setRenderCount(PAGE_SIZE);
+  }, [activeList, activeGroup, relFilter, keyword, sort]);
+
+  const renderedWorlds = useMemo(
+    () => visibleWorlds.slice(0, renderCount),
+    [visibleWorlds, renderCount]
+  );
+  const hasMore = renderCount < visibleWorlds.length;
+
+  // 触底自动追加
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          setRenderCount((c) => Math.min(c + PAGE_SIZE, visibleWorlds.length));
+        }
+      },
+      { rootMargin: '400px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, visibleWorlds.length]);
 
   function selectList(id) {
     setActiveList(id);
@@ -401,12 +436,21 @@ export default function App() {
             </div>
           ) : (
             <div className="grid">
-              {visibleWorlds.map((w) => (
+              {renderedWorlds.map((w) => (
                 <article className="card" key={w.id}>
                   <div className="cover" onClick={() => setDetailWorld(w)} title="查看详情">
                     {w.imageUrl
-                      ? <img src={w.imageUrl} alt={w.name} loading="lazy"
-                              onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                      ? <img src={thumbUrl(w.imageUrl, 256)} alt={w.name} loading="lazy" decoding="async"
+                              onError={(e) => {
+                                // 缩略图失败时回退原图，再失败就显示占位
+                                const img = e.currentTarget;
+                                if (!img.dataset.retried) {
+                                  img.dataset.retried = '1';
+                                  img.src = w.imageUrl;
+                                } else {
+                                  img.style.display = 'none';
+                                }
+                              }} />
                       : <span className="cover-placeholder"><Icon name="globe" size={42} strokeWidth={1.4} /></span>}
                   </div>
                   <div className="card-body">
@@ -445,6 +489,12 @@ export default function App() {
                   </div>
                 </article>
               ))}
+              {/* 触底哨兵：滚动到这里自动追加下一批 */}
+              {hasMore && (
+                <div ref={sentinelRef} className="load-more">
+                  正在加载更多…（{renderedWorlds.length} / {visibleWorlds.length}）
+                </div>
+              )}
             </div>
           )}
         </div>

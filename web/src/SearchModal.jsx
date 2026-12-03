@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from './api.js';
 import Icon from './Icon.jsx';
+import { thumbUrl } from './image-utils.js';
 
 const SORTS = [
   { key: 'relevance', label: '相关度' },
@@ -206,7 +207,12 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
                         }
                       }}
                     >
-                      {w.imageUrl ? <img src={w.imageUrl} alt="" loading="lazy" /> : <span className="cover-placeholder"><Icon name="globe" size={30} strokeWidth={1.4} /></span>}
+                      {w.imageUrl ? <img src={thumbUrl(w.imageUrl, 256)} alt="" loading="lazy" decoding="async"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (!img.dataset.retried) { img.dataset.retried = '1'; img.src = w.imageUrl; }
+                          else img.style.display = 'none';
+                        }} /> : <span className="cover-placeholder"><Icon name="globe" size={30} strokeWidth={1.4} /></span>}
                       {w.occupancy > 0 && <span className="r-live"><Icon name="users" size={11} /> {w.occupancy}</span>}
                     </a>
                     <div className="r-body">
