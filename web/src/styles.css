@@ -274,6 +274,53 @@ body {
   text-align: center; padding: 18px 0 8px;
   color: var(--text-3); font-size: 12px;
 }
+
+/* ---------- 分页 ---------- */
+.pager {
+  display: flex; align-items: center; justify-content: center;
+  gap: 10px; flex-wrap: wrap;
+  padding: 26px 0 8px;
+}
+.pager-btn {
+  height: 32px; padding: 0 14px;
+  background: var(--panel-2); border: 1px solid var(--line-strong);
+  color: var(--text); border-radius: var(--radius-s);
+  cursor: pointer; font-size: 12.5px;
+  transition: border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.pager-btn:hover:not(:disabled) { border-color: var(--amber); color: var(--amber); }
+.pager-btn:disabled { opacity: .38; cursor: not-allowed; }
+
+.pager-nums { display: flex; align-items: center; gap: 4px; }
+.pager-num {
+  min-width: 32px; height: 32px; padding: 0 8px;
+  background: transparent; border: 1px solid transparent;
+  color: var(--text-2); border-radius: var(--radius-s);
+  cursor: pointer; font-size: 12.5px;
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.pager-num:hover { background: var(--panel-2); color: var(--text); }
+.pager-num.active {
+  background: var(--amber-dim); color: var(--amber);
+  border-color: color-mix(in oklch, var(--amber) 45%, transparent);
+  font-weight: 600;
+}
+.pager-gap { color: var(--text-3); padding: 0 4px; font-size: 12px; }
+
+.pager-jump {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-3); font-size: 12px;
+}
+.pager-jump input {
+  width: 56px; height: 32px;
+  background: var(--panel-2); border: 1px solid var(--line);
+  color: var(--text); border-radius: var(--radius-s);
+  padding: 0 8px; font-size: 12.5px; outline: none; text-align: center;
+  transition: border-color var(--dur) var(--ease-out);
+}
+.pager-jump input:focus { border-color: var(--amber); }
+.pager-jump input::-webkit-inner-spin-button { opacity: .4; }
+.pager-total { color: var(--text-3); font-size: 12px; }
 .card {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius-m); overflow: hidden;

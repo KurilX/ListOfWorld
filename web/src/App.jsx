@@ -50,6 +50,19 @@ async function copyToClipboard(text) {
   }
 }
 
+// 生成页码列表：总页数 <= 7 时全显示，否则首尾固定 + 当前页附近，用 '...' 占位
+function buildPageList(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current, current - 1, current + 1]);
+  const list = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    if (i > 0 && list[i] - list[i - 1] > 1) out.push('...');
+    out.push(list[i]);
+  }
+  return out;
+}
+
 export default function App() {
   const [lists, setLists] = useState([]);
   const [worlds, setWorlds] = useState([]);
@@ -117,39 +130,34 @@ export default function App() {
   const listName = (id) => lists.find((l) => l.id === id)?.name || '未知列表';
   const groupName = (gid) => activeListObj?.groups?.find((g) => g.id === gid)?.name || null;
 
-  // ---------- 增量渲染（性能） ----------
-  // 一次渲染 405 张卡片会产生近 1.9 万 DOM 节点、首屏 4~6 秒。
-  // 改为先渲染第一页，滚动到底部附近再追加，视觉上无缝。
-  const PAGE_SIZE = 60;
-  const [renderCount, setRenderCount] = useState(PAGE_SIZE);
-  const sentinelRef = useRef(null);
+  // ---------- 分页 ----------
+  // 每页固定 50 条。之前用无限滚动，数据一多就得一直下拉，找东西很费劲；
+  // 改成分页后可以直接跳到目标页，也保证单页 DOM 数量可控（性能）。
+  const PAGE_SIZE = 50;
+  const [page, setPage] = useState(1);
 
-  // 筛选/排序变化时重置分页
+  // 筛选/排序/列表切换时回到第 1 页
   useEffect(() => {
-    setRenderCount(PAGE_SIZE);
+    setPage(1);
   }, [activeList, activeGroup, relFilter, keyword, sort]);
 
-  const renderedWorlds = useMemo(
-    () => visibleWorlds.slice(0, renderCount),
-    [visibleWorlds, renderCount]
-  );
-  const hasMore = renderCount < visibleWorlds.length;
-
-  // 触底自动追加
+  const totalPages = Math.max(1, Math.ceil(visibleWorlds.length / PAGE_SIZE));
+  // 数据变少导致当前页越界时，回收到最后一页
   useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setRenderCount((c) => Math.min(c + PAGE_SIZE, visibleWorlds.length));
-        }
-      },
-      { rootMargin: '400px' }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [hasMore, visibleWorlds.length]);
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  const pageStart = (page - 1) * PAGE_SIZE;
+  const pagedWorlds = useMemo(
+    () => visibleWorlds.slice(pageStart, pageStart + PAGE_SIZE),
+    [visibleWorlds, pageStart]
+  );
+
+  // 翻页后把内容区滚回顶部，否则会停在页面中部
+  const contentRef = useRef(null);
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [page]);
 
   function selectList(id) {
     setActiveList(id);
@@ -418,14 +426,17 @@ export default function App() {
           </button>
         </header>
 
-        <div className="content">
+        <div className="content" ref={contentRef}>
           <h2 className="section-title">
             {activeList === ALL
               ? '全部收藏'
               : activeGroup
                 ? <>{listName(activeList)} <span className="crumb-sep">›</span> {groupName(activeGroup)}</>
                 : listName(activeList)}
-            <span className="section-count">共 {visibleWorlds.length} 个</span>
+            <span className="section-count">
+              共 {visibleWorlds.length} 个
+              {visibleWorlds.length > PAGE_SIZE && <> · 第 {page}/{totalPages} 页</>}
+            </span>
           </h2>
 
           {loading ? (
@@ -435,8 +446,9 @@ export default function App() {
               {keyword ? '没有匹配的世界' : '还没有收藏，点右上角「＋ 添加世界」开始'}
             </div>
           ) : (
-            <div className="grid">
-              {renderedWorlds.map((w) => (
+            <>
+              <div className="grid">
+                {pagedWorlds.map((w) => (
                 <article className="card" key={w.id}>
                   <div className="cover" onClick={() => setDetailWorld(w)} title="查看详情">
                     {w.imageUrl
@@ -489,13 +501,58 @@ export default function App() {
                   </div>
                 </article>
               ))}
-              {/* 触底哨兵：滚动到这里自动追加下一批 */}
-              {hasMore && (
-                <div ref={sentinelRef} className="load-more">
-                  正在加载更多…（{renderedWorlds.length} / {visibleWorlds.length}）
+              </div>
+
+              {/* 分页导航 */}
+              {totalPages > 1 && (
+                <div className="pager">
+                  <button
+                    className="pager-btn"
+                    disabled={page === 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >上一页</button>
+
+                  {/* 页码：最多显示 7 个，当前页居中，首尾用 … 省略 */}
+                  <div className="pager-nums">
+                    {buildPageList(page, totalPages).map((p, i) =>
+                      p === '...' ? (
+                        <span key={`e${i}`} className="pager-gap">…</span>
+                      ) : (
+                        <button
+                          key={p}
+                          className={`pager-num ${p === page ? 'active' : ''}`}
+                          onClick={() => setPage(p)}
+                        >{p}</button>
+                      )
+                    )}
+                  </div>
+
+                  <button
+                    className="pager-btn"
+                    disabled={page === totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >下一页</button>
+
+                  <span className="pager-jump">
+                    跳至
+                    <input
+                      type="number"
+                      min={1}
+                      max={totalPages}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return;
+                        const v = Number(e.currentTarget.value);
+                        if (v >= 1 && v <= totalPages) setPage(v);
+                        e.currentTarget.value = '';
+                      }}
+                      placeholder={String(page)}
+                    />
+                    页
+                  </span>
+                  <span className="pager-total">/ {totalPages}</span>
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
       </main>
