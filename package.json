@@ -1,6 +1,6 @@
 {
   "name": "vrchat-world-collection",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "type": "module",
   "description": "ListOfWorld — VRChat 世界收藏管理站",
@@ -50,6 +50,10 @@
       }
     ],
     "asar": true,
+    "electronLanguages": [
+      "en-US",
+      "zh-CN"
+    ],
     "win": {
       "target": [
         "nsis",
