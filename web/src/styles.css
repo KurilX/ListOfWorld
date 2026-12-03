@@ -161,6 +161,29 @@ body {
 .nav-subitem .nav-actions { display: none; padding-right: 4px; }
 .nav-subitem:hover .nav-actions { display: flex; }
 
+/* 子树内的新建分组按钮 */
+.nav-subadd {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 9px; margin-top: 2px;
+  background: transparent; border: 1px dashed var(--line);
+  border-radius: 6px; cursor: pointer;
+  color: var(--text-3); font-size: 11.5px; text-align: left; width: 100%;
+  transition: color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out);
+}
+.nav-subadd:hover { color: var(--amber); border-color: var(--amber); }
+
+/* 输入 / 确认弹窗 */
+.prompt-dialog { width: 420px; }
+.confirm-dialog { width: 440px; }
+.confirm-message {
+  margin: 4px 0 2px; font-size: 13px; line-height: 1.7; color: var(--text-2);
+}
+.btn.danger-solid {
+  background: var(--coral); border-color: var(--coral);
+  color: oklch(0.16 0.02 30); font-weight: 600;
+}
+.btn.danger-solid:hover { filter: brightness(1.08); color: oklch(0.16 0.02 30); }
+
 /* 面包屑分隔 */
 .crumb-sep { color: var(--text-3); font-weight: 400; margin: 0 2px; }
 

@@ -20,7 +20,7 @@ export const api = {
     list: (listId) => request(listId ? `/api/worlds?listId=${encodeURIComponent(listId)}` : '/api/worlds'),
     preview: (url) => request('/api/fetch-preview', { method: 'POST', body: JSON.stringify({ url }) }),
     create: (payload) => request('/api/worlds', { method: 'POST', body: JSON.stringify(payload) }),
-    importBulk: (listId, text) => request('/api/worlds/import-bulk', { method: 'POST', body: JSON.stringify({ listId, text }) }),
+    importBulk: (listId, text, groupId = null) => request('/api/worlds/import-bulk', { method: 'POST', body: JSON.stringify({ listId, text, groupId }) }),
     importFavorites: (listId) => request('/api/worlds/import-favorites', { method: 'POST', body: JSON.stringify({ listId }) }),
     update: (id, payload) => request(`/api/worlds/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
     refresh: (id) => request(`/api/worlds/${id}/refresh`, { method: 'POST' }),

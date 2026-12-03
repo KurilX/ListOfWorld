@@ -5,6 +5,7 @@ import Icon from './Icon.jsx';
 // 批量导入：粘贴多行世界 URL/ID
 export default function ImportModal({ lists, defaultListId, onClose, onImported, showToast }) {
   const [listId, setListId] = useState(defaultListId || '');
+  const [groupId, setGroupId] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -17,7 +18,7 @@ export default function ImportModal({ lists, defaultListId, onClose, onImported,
     setBusy(true);
     setResult(null);
     try {
-      const r = await api.worlds.importBulk(listId, text);
+      const r = await api.worlds.importBulk(listId, text, groupId || null);
       setResult(r);
       if (r.imported.length) {
         // 拉取最新数据以保证顺序一致（后端批量写入）
@@ -41,8 +42,16 @@ export default function ImportModal({ lists, defaultListId, onClose, onImported,
         <p className="hint">每行一个世界链接（或 wrld_ ID），自动抓取名称/封面/简介等情报，已收藏的自动跳过。也支持直接粘贴带文字的整段内容，会自动提取其中的链接。</p>
 
         <label>导入到列表</label>
-        <select value={listId} onChange={(e) => setListId(e.target.value)}>
+        <select value={listId} onChange={(e) => { setListId(e.target.value); setGroupId(''); }}>
           {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+
+        <label>导入到子分组（可选）</label>
+        <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+          <option value="">未分组</option>
+          {((lists.find((l) => l.id === listId)?.groups) || []).map((g) => (
+            <option key={g.id} value={g.id}>{g.name}</option>
+          ))}
         </select>
 
         <label>世界链接（已识别 {lineCount} 个）</label>

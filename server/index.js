@@ -23,7 +23,7 @@ app.post('/api/lists', (req, res) => {
   const name = (req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: '列表名称不能为空' });
   const db = store.get();
-  const list = { id: store.genId('l'), name, createdAt: new Date().toISOString() };
+  const list = { id: store.genId('l'), name, createdAt: new Date().toISOString(), groups: [] };
   db.lists.push(list);
   store.save();
   res.status(201).json(list);
@@ -135,9 +135,15 @@ app.post('/api/worlds', async (req, res) => {
 // 批量导入：{ listId, text }，text 为多行世界 URL/ID（自动去重行）
 app.post('/api/worlds/import-bulk', async (req, res) => {
   const db = store.get();
-  const { listId, text } = req.body || {};
-  if (!listId || !db.lists.find((l) => l.id === listId)) {
+  const { listId, text, groupId } = req.body || {};
+  const list = db.lists.find((l) => l.id === listId);
+  if (!list) {
     return res.status(400).json({ error: '请选择有效列表' });
+  }
+  // 校验分组归属（可选）
+  const group = groupId ? (list.groups || []).find((g) => g.id === groupId) : null;
+  if (groupId && !group) {
+    return res.status(400).json({ error: '目标子分组不存在' });
   }
   if (!text || !text.trim()) {
     return res.status(400).json({ error: '请粘贴至少一行世界链接' });
@@ -162,6 +168,7 @@ app.post('/api/worlds/import-bulk', async (req, res) => {
       const world = {
         id: store.genId('w'),
         listId,
+        groupId: group ? group.id : null,
         worldId,
         url: info.worldUrl,
         name: info.name || worldId,
@@ -317,6 +324,8 @@ app.patch('/api/worlds/:id', (req, res) => {
   const b = req.body || {};
   if (b.listId !== undefined) {
     if (!db.lists.find((l) => l.id === b.listId)) return res.status(400).json({ error: '目标列表不存在' });
+    // 跨列表移动：旧分组不属于新列表，必须清空，避免 groupId 悬空（否则世界在新列表里永远看不见）
+    if (b.listId !== world.listId) world.groupId = null;
     world.listId = b.listId;
   }
   if (b.groupId !== undefined) {

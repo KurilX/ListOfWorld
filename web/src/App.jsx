@@ -5,6 +5,7 @@ import DetailModal from './DetailModal.jsx';
 import ImportModal from './ImportModal.jsx';
 import AccountModal from './AccountModal.jsx';
 import FavImportModal from './FavImportModal.jsx';
+import PromptDialog from './PromptDialog.jsx';
 import Icon from './Icon.jsx';
 
 const SORTS = [
@@ -111,52 +112,112 @@ export default function App() {
     setActiveGroup(null); // 切列表回到列表根
   }
 
+  // ---------- 输入/确认弹窗状态（替代 window.prompt / window.confirm） ----------
+  const [promptState, setPromptState] = useState(null);
+  // promptState: { mode?: 'input'|'confirm', title, label, defaultValue, message, danger, onConfirm }
+  const askText = useCallback((opts) => setPromptState({ mode: 'input', ...opts }), []);
+  const askConfirm = useCallback((opts) => setPromptState({ mode: 'confirm', confirmText: '删除', danger: true, ...opts }), []);
+
   async function createList() {
-    const name = window.prompt('新列表名称：');
-    if (name === null) return;
-    if (!name.trim()) return showToast('名称不能为空', 'error');
-    try {
-      const l = await api.lists.create(name.trim());
-      setLists((p) => [...p, l]);
-      setActiveList(l.id);
-      showToast('列表已创建');
-    } catch (e) { showToast(e.message, 'error'); }
+    askText({
+      title: '新建列表',
+      label: '列表名称',
+      onConfirm: async (name) => {
+        setPromptState(null);
+        try {
+          const l = await api.lists.create(name);
+          setLists((p) => [...p, l]);
+          setActiveList(l.id);
+          showToast('列表已创建');
+        } catch (e) { showToast(e.message, 'error'); }
+      }
+    });
   }
+
+  // 新建子分组（在指定列表下）
+  async function createGroup(listId) {
+    askText({
+      title: '新建分组',
+      label: '分组名称',
+      onConfirm: async (name) => {
+        setPromptState(null);
+        try {
+          const res = await fetch(`/api/lists/${listId}/groups`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || '创建失败');
+          setLists((p) => p.map((x) => (x.id === listId ? { ...x, groups: [...(x.groups || []), data] } : x)));
+          setActiveList(listId);
+          setActiveGroup(data.id);
+          showToast('分组已创建');
+        } catch (e) { showToast(e.message, 'error'); }
+      }
+    });
+  }
+
+  // 重新拉列表（导入官方收藏会新建分组，必须刷新 lists 才能看到）
+  const refreshLists = useCallback(async () => {
+    try {
+      const ls = await api.lists.list();
+      setLists(ls);
+    } catch (e) { showToast(e.message, 'error'); }
+  }, [showToast]);
 
   async function renameList(id) {
     const cur = listName(id);
-    const name = window.prompt('修改列表名称：', cur);
-    if (name === null || name.trim() === cur) return;
-    if (!name.trim()) return showToast('名称不能为空', 'error');
-    try {
-      const l = await api.lists.rename(id, name.trim());
-      setLists((p) => p.map((x) => (x.id === id ? l : x)));
-      showToast('已改名');
-    } catch (e) { showToast(e.message, 'error'); }
+    askText({
+      title: '重命名列表',
+      label: '列表名称',
+      defaultValue: cur,
+      onConfirm: async (name) => {
+        setPromptState(null);
+        if (name === cur) return;
+        try {
+          const l = await api.lists.rename(id, name);
+          setLists((p) => p.map((x) => (x.id === id ? l : x)));
+          showToast('已改名');
+        } catch (e) { showToast(e.message, 'error'); }
+      }
+    });
   }
 
   async function deleteList(id) {
     const n = worlds.filter((w) => w.listId === id).length;
-    if (!window.confirm(`删除列表「${listName(id)}」？其下 ${n} 个世界条目将一并删除，不可恢复。`)) return;
-    try {
-      await api.lists.remove(id);
-      setWorlds((p) => p.filter((w) => w.listId !== id));
-      setLists((p) => {
-        const next = p.filter((l) => l.id !== id);
-        if (activeList === id) setActiveList(next[0] ? next[0].id : ALL);
-        return next;
-      });
-      showToast('列表已删除');
-    } catch (e) { showToast(e.message, 'error'); }
+    askConfirm({
+      title: '删除列表',
+      message: `删除列表「${listName(id)}」？其下 ${n} 个世界条目将一并删除，不可恢复。`,
+      onConfirm: async () => {
+        setPromptState(null);
+        try {
+          await api.lists.remove(id);
+          setWorlds((p) => p.filter((w) => w.listId !== id));
+          setLists((p) => {
+            const next = p.filter((l) => l.id !== id);
+            if (activeList === id) setActiveList(next[0] ? next[0].id : ALL);
+            return next;
+          });
+          showToast('列表已删除');
+        } catch (e) { showToast(e.message, 'error'); }
+      }
+    });
   }
 
   async function deleteWorld(w) {
-    if (!window.confirm(`从收藏中移除「${w.name}」？`)) return;
-    try {
-      await api.worlds.remove(w.id);
-      setWorlds((p) => p.filter((x) => x.id !== w.id));
-      showToast('已移除');
-    } catch (e) { showToast(e.message, 'error'); }
+    askConfirm({
+      title: '移除世界',
+      message: `从收藏中移除「${w.name}」？`,
+      onConfirm: async () => {
+        setPromptState(null);
+        try {
+          await api.worlds.remove(w.id);
+          setWorlds((p) => p.filter((x) => x.id !== w.id));
+          showToast('已移除');
+        } catch (e) { showToast(e.message, 'error'); }
+      }
+    });
   }
 
   async function refreshWorld(w) {
@@ -207,17 +268,15 @@ export default function App() {
                     <button title="删除列表" onClick={() => deleteList(l.id)}><Icon name="trash" size={13} /></button>
                   </span>
                 </div>
-                {expanded && (groups.length > 0 || rootCount > 0) && (
+                {expanded && (
                   <div className="nav-subtree">
-                    {rootCount > 0 && (
-                      <button
-                        className={`nav-subitem ${!activeGroup ? 'active' : ''}`}
-                        onClick={() => setActiveGroup(null)}
-                      >
-                        <span className="label">未分组</span>
-                        <span className="count">{rootCount}</span>
-                      </button>
-                    )}
+                    <button
+                      className={`nav-subitem ${!activeGroup ? 'active' : ''}`}
+                      onClick={() => setActiveGroup(null)}
+                    >
+                      <span className="label">未分组</span>
+                      <span className="count">{rootCount}</span>
+                    </button>
                     {groups.map((g) => (
                       <div key={g.id} className={`nav-subitem ${activeGroup === g.id ? 'active' : ''}`}>
                         <button className="nav-submain" onClick={() => setActiveGroup(g.id)}>
@@ -227,36 +286,53 @@ export default function App() {
                         <span className="nav-actions">
                           <button
                             title="重命名分组"
-                            onClick={async () => {
-                              const name = window.prompt('修改分组名称：', g.name);
-                              if (name === null || name.trim() === g.name) return;
-                              if (!name.trim()) return showToast('名称不能为空', 'error');
-                              try {
-                                await fetch(`/api/lists/${l.id}/groups/${g.id}`, {
-                                  method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ name: name.trim() })
-                                });
-                                setLists((p) => p.map((x) => (x.id === l.id ? { ...x, groups: x.groups.map((gg) => (gg.id === g.id ? { ...gg, name: name.trim() } : gg)) } : x)));
-                                showToast('分组已改名');
-                              } catch (e) { showToast(e.message, 'error'); }
-                            }}
+                            onClick={() => askText({
+                              title: '重命名分组',
+                              label: '分组名称',
+                              defaultValue: g.name,
+                              onConfirm: async (name) => {
+                                setPromptState(null);
+                                if (name === g.name) return;
+                                try {
+                                  const res = await fetch(`/api/lists/${l.id}/groups/${g.id}`, {
+                                    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ name })
+                                  });
+                                  if (!res.ok) {
+                                    const err = await res.json().catch(() => ({}));
+                                    throw new Error(err.error || '改名失败');
+                                  }
+                                  setLists((p) => p.map((x) => (x.id === l.id
+                                    ? { ...x, groups: (x.groups || []).map((gg) => (gg.id === g.id ? { ...gg, name } : gg)) }
+                                    : x)));
+                                  showToast('分组已改名');
+                                } catch (e) { showToast(e.message, 'error'); }
+                              }
+                            })}
                           ><Icon name="edit" size={12} /></button>
                           <button
                             title="删除分组（组内世界回落为未分组）"
-                            onClick={async () => {
-                              if (!window.confirm(`删除分组「${g.name}」？组内世界会保留为未分组。`)) return;
-                              try {
-                                await fetch(`/api/lists/${l.id}/groups/${g.id}`, { method: 'DELETE' });
-                                setLists((p) => p.map((x) => (x.id === l.id ? { ...x, groups: x.groups.filter((gg) => gg.id !== g.id) } : x)));
-                                setWorlds((p) => p.map((w) => (w.groupId === g.id ? { ...w, groupId: null } : w)));
-                                if (activeGroup === g.id) setActiveGroup(null);
-                                showToast('分组已删除');
-                              } catch (e) { showToast(e.message, 'error'); }
-                            }}
+                            onClick={() => askConfirm({
+                              title: '删除分组',
+                              message: `删除分组「${g.name}」？组内世界会保留为未分组。`,
+                              onConfirm: async () => {
+                                setPromptState(null);
+                                try {
+                                  await fetch(`/api/lists/${l.id}/groups/${g.id}`, { method: 'DELETE' });
+                                  setLists((p) => p.map((x) => (x.id === l.id ? { ...x, groups: (x.groups || []).filter((gg) => gg.id !== g.id) } : x)));
+                                  setWorlds((p) => p.map((w) => (w.groupId === g.id ? { ...w, groupId: null } : w)));
+                                  if (activeGroup === g.id) setActiveGroup(null);
+                                  showToast('分组已删除');
+                                } catch (e) { showToast(e.message, 'error'); }
+                              }
+                            })}
                           ><Icon name="trash" size={12} /></button>
                         </span>
                       </div>
                     ))}
+                    <button className="nav-subadd" onClick={() => createGroup(l.id)}>
+                      <Icon name="plus" size={12} /> 新建分组
+                    </button>
                   </div>
                 )}
               </div>
@@ -423,9 +499,27 @@ export default function App() {
         <FavImportModal
           lists={lists}
           defaultListId={activeList === ALL ? lists[0]?.id : activeList}
-          onImported={(ws) => setWorlds((p) => [...p, ...ws])}
+          onImported={async (ws) => {
+            setWorlds((p) => [...p, ...ws]);
+            // 关键：导入会在后端新建子分组，必须重拉 lists，否则侧边栏看不到分组
+            await refreshLists();
+          }}
           onClose={() => setFavImportOpen(false)}
           showToast={showToast}
+        />
+      )}
+
+      {promptState && (
+        <PromptDialog
+          mode={promptState.mode || 'input'}
+          title={promptState.title}
+          label={promptState.label}
+          message={promptState.message}
+          defaultValue={promptState.defaultValue || ''}
+          confirmText={promptState.confirmText}
+          danger={promptState.danger}
+          onCancel={() => setPromptState(null)}
+          onConfirm={(v) => promptState.onConfirm(v)}
         />
       )}
 
@@ -438,6 +532,7 @@ function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showT
   const isEdit = mode === 'edit';
   const [form, setForm] = useState({
     listId: world?.listId || defaultListId || '',
+    groupId: world?.groupId || '',
     url: world?.url || '',
     name: world?.name || '',
     description: world?.description || '',
@@ -445,9 +540,21 @@ function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showT
     note: world?.note || '',
     tags: (world?.tags || []).join(', ')
   });
+  const currentGroups = (lists.find((l) => l.id === form.listId)?.groups) || [];
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
+
+  // 切换列表时，若当前分组不属于新列表则清空，避免提交悬空 groupId
+  function onListChange(e) {
+    const listId = e.target.value;
+    const groups = lists.find((l) => l.id === listId)?.groups || [];
+    setForm((p) => ({
+      ...p,
+      listId,
+      groupId: groups.some((g) => g.id === p.groupId) ? p.groupId : ''
+    }));
+  }
 
   async function doPreview() {
     if (!form.url.trim()) return showToast('请先填写世界链接', 'error');
@@ -478,6 +585,7 @@ function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showT
       if (isEdit) {
         const saved = await api.worlds.update(world.id, {
           listId: form.listId,
+          groupId: form.groupId || null,
           name: form.name,
           description: form.description,
           imageUrl: form.imageUrl,
@@ -488,6 +596,7 @@ function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showT
       } else {
         const saved = await api.worlds.create({
           listId: form.listId,
+          groupId: form.groupId || null,
           url: form.url.trim(),
           name: form.name.trim(),
           description: form.description,
@@ -509,8 +618,14 @@ function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showT
         <h3>{isEdit ? `编辑「${world.name}」` : '添加世界'}</h3>
 
         <label>所属列表</label>
-        <select value={form.listId} onChange={set('listId')}>
+        <select value={form.listId} onChange={onListChange}>
           {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+
+        <label>子分组（可选）</label>
+        <select value={form.groupId} onChange={set('groupId')}>
+          <option value="">未分组</option>
+          {currentGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
 
         <label>世界链接 *</label>
