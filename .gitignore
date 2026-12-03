@@ -6,9 +6,7 @@ data/db.json.tmp
 .DS_Store
 
 data/*.bak-*
-web/dist/
 
 release/
 
 data-e2e-*/
-

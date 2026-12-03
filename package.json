@@ -1,6 +1,6 @@
 {
   "name": "vrchat-world-collection",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "type": "module",
   "description": "ListOfWorld — VRChat 世界收藏管理站",
@@ -16,7 +16,16 @@
     "start": "node server/index.js",
     "electron:dev": "electron .",
     "electron:build": "npm run build && electron-builder --win",
-    "release": "npm run build && electron-builder --win --publish always"
+    "electron:build:dir": "npm run build && electron-builder --win --dir",
+    "release": "npm run build && electron-builder --win --publish always",
+    "package": "node scripts/package-all.mjs",
+    "package:electron": "npm run build && electron-builder --win",
+    "package:portable": "npm run build && electron-builder --win zip",
+    "package:dir": "npm run build && electron-builder --win --dir",
+    "tauri:init": "node scripts/tauri-init.mjs",
+    "tauri:dev": "cargo tauri dev",
+    "tauri:build": "npm run build && cargo tauri build",
+    "tauri:check-env": "node scripts/check-tauri-env.mjs"
   },
   "dependencies": {
     "compression": "^1.8.2",
