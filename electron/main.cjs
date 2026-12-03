@@ -42,7 +42,8 @@ function createWindow(port) {
     title: '世界藏书馆',
     webPreferences: {
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.cjs')
     }
   });
 
@@ -61,6 +62,10 @@ app.on('second-instance', () => {
     mainWindow.focus();
   }
 });
+
+// ---------- IPC：剪贴板与外部链接（实现见 ipc.cjs，E2E 复用同一份） ----------
+const { registerIpcHandlers } = require('./ipc.cjs');
+registerIpcHandlers();
 
 app.whenReady().then(async () => {
   try {

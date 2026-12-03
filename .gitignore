@@ -9,3 +9,6 @@ data/*.bak-*
 web/dist/
 
 release/
+
+data-e2e-*/
+

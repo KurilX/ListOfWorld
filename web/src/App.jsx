@@ -27,7 +27,16 @@ function fmtDate(iso) {
   } catch { return iso; }
 }
 
+// 复制文本：优先走 Electron 预加载桥（主进程 clipboard 不受窗口焦点限制），
+// 其次 navigator.clipboard，最后 execCommand 兜底
 async function copyToClipboard(text) {
+  // Electron 环境
+  if (window.electronAPI?.copyText) {
+    try {
+      const r = await window.electronAPI.copyText(text);
+      if (r?.ok !== false) return;
+    } catch { /* 落到浏览器路径 */ }
+  }
   try {
     await navigator.clipboard.writeText(text);
   } catch {

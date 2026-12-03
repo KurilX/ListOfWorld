@@ -10,7 +10,15 @@ function cleanTags(rawTags) {
     .filter(Boolean);
 }
 
+// 复制文本：Electron 下走预加载桥（主进程 clipboard 不受焦点限制），
+// 浏览器下用 navigator.clipboard，再兜底 execCommand
 async function copyText(text) {
+  if (window.electronAPI?.copyText) {
+    try {
+      const r = await window.electronAPI.copyText(text);
+      if (r?.ok !== false) return true;
+    } catch { /* 落到浏览器路径 */ }
+  }
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -100,7 +108,19 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
           <div className="url-row">
             <input readOnly value={world.url} onFocus={(e) => e.target.select()} />
             <button className="btn sm" onClick={copyUrl}>{copied === 'url' ? (<><Icon name="check" size={13} /> 已复制</>) : (<><Icon name="copy" size={13} /> 复制</>)}</button>
-            <a className="btn sm" href={world.url} target="_blank" rel="noreferrer"><Icon name="external" size={13} /> 打开</a>
+            <a
+              className="btn sm"
+              href={world.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => {
+                // Electron 里 window.open 会被拦截，改走主进程 shell.openExternal
+                if (window.electronAPI?.openExternal) {
+                  e.preventDefault();
+                  window.electronAPI.openExternal(world.url);
+                }
+              }}
+            ><Icon name="external" size={13} /> 打开</a>
           </div>
         )}
 

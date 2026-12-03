@@ -1,6 +1,6 @@
 {
   "name": "vrchat-world-collection",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "ListOfWorld — VRChat 世界收藏管理站",
@@ -36,7 +36,9 @@
       "output": "release"
     },
     "files": [
-      "electron/**/*",
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      "electron/ipc.cjs",
       "server/**/*",
       "package.json"
     ],

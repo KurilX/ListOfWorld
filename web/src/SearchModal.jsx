@@ -193,7 +193,19 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
                 const tags = cleanTags(w.tags);
                 return (
                   <div className="result-card" key={w.worldId}>
-                    <a className="r-cover" href={w.worldUrl} target="_blank" rel="noreferrer" title="在 VRChat 官网打开">
+                    <a
+                      className="r-cover"
+                      href={w.worldUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="在 VRChat 官网打开"
+                      onClick={(e) => {
+                        if (window.electronAPI?.openExternal) {
+                          e.preventDefault();
+                          window.electronAPI.openExternal(w.worldUrl);
+                        }
+                      }}
+                    >
                       {w.imageUrl ? <img src={w.imageUrl} alt="" loading="lazy" /> : <span className="cover-placeholder"><Icon name="globe" size={30} strokeWidth={1.4} /></span>}
                       {w.occupancy > 0 && <span className="r-live"><Icon name="users" size={11} /> {w.occupancy}</span>}
                     </a>
