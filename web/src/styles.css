@@ -200,7 +200,9 @@ body {
   width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
   display: grid; place-items: center;
   background: var(--panel-3); color: var(--text-2);
+  overflow: hidden;
 }
+.account-entry .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .account-entry .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .account-entry .who .label { font-size: 12.5px; font-weight: 600; color: var(--text); }
 .account-entry .who .sub { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -248,7 +250,9 @@ body {
   display: grid; place-items: center;
   background: var(--amber-dim); color: var(--amber);
   border: 1px solid color-mix(in oklch, var(--amber) 25%, transparent);
+  overflow: hidden;
 }
+.account-card .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .account-card .who { flex: 1; min-width: 0; }
 .account-card .who .name { font-family: var(--serif); font-weight: 700; font-size: 15px; }
 .account-card .who .sub { font-size: 12px; color: var(--text-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -537,7 +541,12 @@ body {
 .search-results {
   flex: 1; overflow-y: auto;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
-  gap: 14px; padding-right: 4px; align-content: start;
+  /* 关键：行高必须由内容决定。默认 auto 行在有富余空间时会被均分拉伸，
+     把卡片压成一条（封面被裁、正文消失）。min-content 强制按内容撑开。 */
+  grid-auto-rows: min-content;
+  align-content: start;
+  align-items: start;
+  gap: 14px; padding-right: 4px;
 }
 .search-results .empty { grid-column: 1 / -1; padding: 70px 0; }
 .result-card {
@@ -565,7 +574,14 @@ body {
   background: oklch(0.08 0.005 60 / .78); color: var(--teal);
   border-radius: 6px; font-size: 11px; padding: 2px 7px;
 }
-.r-body { padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+/* 根因：flex:1 等价于 flex-basis:0，纵向 flex 容器里会把 body 压成 0 高，
+   导致卡片整体塌陷、封面被裁掉。改用 flex:1 1 auto，基准取内容高度。 */
+.r-body {
+  padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .r-name { font-weight: 600; font-size: 13px; font-family: var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-name .tag.labs { margin-left: 6px; color: var(--amber); border-color: color-mix(in oklch, var(--amber) 40%, transparent); }
 .r-meta { display: flex; gap: 10px; color: var(--text-3); font-size: 11.5px; align-items: center; }
@@ -585,9 +601,20 @@ body {
 }
 .r-body .tags.r-tags .tag { flex-shrink: 0; }
 /* 卡片整体限高：body 可压缩，actions 固定不被挤出 */
-.result-card { max-height: 380px; }
+.result-card {
+  max-height: 380px;
+}
 .result-card .r-body { overflow: hidden; }
 .result-card .r-actions { flex-shrink: 0; }
+/* 封面必须保住 16:9，不被 flex/grid 压缩成 0 高 */
+.result-card .r-cover {
+  flex: 0 0 auto;
+  min-height: 0;
+  aspect-ratio: 16 / 9;
+  height: auto;
+}
+/* 卡片内的元素不允许被压到 0 */
+.result-card .r-cover img { min-height: 100%; }
 .r-name.clickable { cursor: pointer; }
 .r-name.clickable:hover { color: var(--amber); }
 .r-cover[role="button"] { cursor: pointer; }

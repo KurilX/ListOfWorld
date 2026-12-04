@@ -129,7 +129,15 @@ export async function status() {
       return { loggedIn: false, expired: true };
     }
     const body = await res.json().catch(() => ({}));
-    return { loggedIn: true, username: creds.username, displayName: body.displayName || creds.username };
+    return {
+      loggedIn: true,
+      username: creds.username,
+      displayName: body.displayName || creds.username,
+      // 游戏内显示名（VRChat 的 displayName 即游戏内名）与头像
+      userId: body.id || null,
+      avatarUrl: body.currentAvatarThumbnailImageUrl || body.currentAvatarImageUrl || null,
+      avatarImageUrl: body.currentAvatarImageUrl || null
+    };
   } catch {
     return { loggedIn: false, networkError: true };
   }

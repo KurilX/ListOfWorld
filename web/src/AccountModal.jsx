@@ -23,6 +23,7 @@ export default function AccountModal({ onAccountChanged, onOpenFavImport, onClos
     await api.vrchat.logout().catch(() => {});
     showToast('已退出 VRChat 登录');
     refresh();
+    onAccountChanged?.();
   }
 
   async function doLogin(e) {
@@ -77,7 +78,11 @@ export default function AccountModal({ onAccountChanged, onOpenFavImport, onClos
         ) : st.loggedIn ? (
           <>
             <div className="account-card">
-              <div className="avatar"><Icon name="user" size={22} /></div>
+              <div className="avatar">
+                {st.avatarUrl
+                  ? <img src={st.avatarUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                  : <Icon name="user" size={22} />}
+              </div>
               <div className="who">
                 <div className="name">{st.displayName || st.username}</div>
                 <div className="sub">{st.username}</div>

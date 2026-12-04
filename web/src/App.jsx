@@ -84,6 +84,12 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [favImportOpen, setFavImportOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  // 账号信息（侧边栏显示头像 + 游戏内名）
+  const [account, setAccount] = useState(null);
+  const refreshAccount = useCallback(async () => {
+    try { setAccount(await api.vrchat.status()); } catch { setAccount({ loggedIn: false }); }
+  }, []);
+  useEffect(() => { refreshAccount(); }, [refreshAccount]);
   const toastTimer = useRef(null);
 
   const setSort = useCallback((key) => {
@@ -399,11 +405,15 @@ export default function App() {
           })}
           <button className="nav-add" onClick={createList}><Icon name="plus" size={14} /> 新建列表</button>
         </nav>
-        <button className="account-entry" onClick={() => setAccountOpen(true)}>
-          <span className="avatar"><Icon name="user" size={16} /></span>
+        <button className="account-entry" onClick={() => setAccountOpen(true)} title="管理 VRChat 登录">
+          <span className="avatar">
+            {account?.loggedIn && account.avatarUrl
+              ? <img src={account.avatarUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              : <Icon name="user" size={16} />}
+          </span>
           <span className="who">
-            <span className="label">VRChat 账号</span>
-            <span className="sub">点击管理登录</span>
+            <span className="label">{account?.loggedIn ? (account.displayName || 'VRChat 账号') : 'VRChat 账号'}</span>
+            <span className="sub">{account?.loggedIn ? '已登录 · 点击管理' : '点击管理登录'}</span>
           </span>
           <Icon name="external" size={13} className="go" />
         </button>
@@ -624,7 +634,8 @@ export default function App() {
       {accountOpen && (
         <AccountModal
           onOpenFavImport={() => { setAccountOpen(false); setFavImportOpen(true); }}
-          onClose={() => setAccountOpen(false)}
+          onClose={() => { setAccountOpen(false); refreshAccount(); }}
+          onAccountChanged={refreshAccount}
           showToast={showToast}
         />
       )}
