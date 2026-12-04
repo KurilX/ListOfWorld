@@ -656,6 +656,31 @@ body {
 .sd-body p { margin: 0; font-size: 13px; line-height: 1.75; white-space: pre-wrap; }
 .sd-body .dim { color: var(--text-3); font-size: 12px; }
 
+/* 详情弹窗内的目标列表/分组选择 */
+.sd-target { padding: 12px 22px 0; display: flex; flex-direction: column; gap: 6px; }
+.sd-target label { font-size: 12px; color: var(--text-3); }
+.sd-target-row { display: flex; gap: 8px; }
+.sd-target-row select {
+  flex: 1; min-width: 0; height: 34px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+  border-radius: var(--radius-s); padding: 0 10px; font-size: 12.5px; outline: none;
+  transition: border-color var(--dur) var(--ease-out);
+}
+.sd-target-row select:hover { border-color: var(--amber); }
+.sd-target-row select.group-select { flex: 0 1 42%; }
+
+/* 无限下滚：哨兵与到底提示 */
+.results-more, .results-end {
+  grid-column: 1 / -1;
+  text-align: center; padding: 18px 0 10px;
+  color: var(--text-3); font-size: 12px;
+}
+.results-end {
+  color: var(--text-2);
+  border-top: 1px dashed var(--line);
+  margin-top: 6px;
+}
+
 /* ---------------- 详情弹窗 ---------------- */
 .modal.detail-modal {
   width: 620px; max-width: calc(100vw - 32px);

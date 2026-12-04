@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from './api.js';
 import Icon from './Icon.jsx';
 import { thumbUrl } from './image-utils.js';
@@ -40,8 +40,19 @@ export default function SearchModal({
   const [listSel, setListSel] = useState({});   // worldId -> listId
   const [groupSel, setGroupSel] = useState({}); // worldId -> groupId
   const [detail, setDetail] = useState(null);   // 详情弹窗的世界对象
+  // 详情弹窗自己的目标列表/分组（与卡片行内选择独立）
+  const [detailList, setDetailList] = useState('');
+  const [detailGroup, setDetailGroup] = useState('');
+  // 无限下滚：累计结果 + 是否到底
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reachedEnd, setReachedEnd] = useState(false);
+  const [lastQuery, setLastQuery] = useState('');
+  const resultsRef = useRef(null);
+  const sentinelRef = useRef(null);
   const [login, setLogin] = useState({ username: '', password: '', code: '', need2fa: false, busy: false, error: '' });
   const codeRef = useRef(null);
+
+  const PAGE_N = 18; // 每次拉取条数
 
   // 默认目标：当前视图中正在查看的列表 + 分组
   const pickList = (worldId) => listSel[worldId] || defaultListId || lists[0]?.id || '';
@@ -62,14 +73,22 @@ export default function SearchModal({
     if (login.need2fa) codeRef.current?.focus();
   }, [login.need2fa]);
 
+  // 首次搜索：重置列表
   async function doSearch(q = query, s = sort) {
     if (!st.loggedIn) return;
     setSearching(true);
+    setReachedEnd(false);
+    setLastQuery(q.trim());
     try {
-      const r = await api.vrchat.search({ search: q.trim(), sort: s, n: 18 });
+      const r = await api.vrchat.search({ search: q.trim(), sort: s, n: PAGE_N, offset: 0 });
       setResults(r);
       setSearched(true);
-      if (!r.length) showToast('没有匹配的世界');
+      if (!r.length) {
+        setReachedEnd(true);
+        showToast('没有匹配的世界');
+      } else if (r.length < PAGE_N) {
+        setReachedEnd(true);
+      }
     } catch (e) {
       showToast(e.message, 'error');
       if (e.message.includes('过期')) setSt({ loggedIn: false });
@@ -77,6 +96,55 @@ export default function SearchModal({
       setSearching(false);
     }
   }
+
+  // 追加下一页（无限下滚）
+  const loadMore = useCallback(async () => {
+    if (loadingMore || reachedEnd || !lastQuery && !query.trim()) return;
+    if (!st.loggedIn) return;
+    setLoadingMore(true);
+    try {
+      const q = (lastQuery || query).trim();
+      const r = await api.vrchat.search({ search: q, sort, n: PAGE_N, offset: results.length });
+      if (!r.length) {
+        setReachedEnd(true);
+      } else {
+        // 去重后追加（VRChat 分页偶有重复）
+        setResults((prev) => {
+          const seen = new Set(prev.map((w) => w.worldId));
+          const fresh = r.filter((w) => !seen.has(w.worldId));
+          return [...prev, ...fresh];
+        });
+        if (r.length < PAGE_N) setReachedEnd(true);
+      }
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, reachedEnd, results.length, lastQuery, query, sort, st.loggedIn, showToast]);
+
+  // 触底自动加载
+  useEffect(() => {
+    const el = sentinelRef.current;
+    const root = resultsRef.current;
+    if (!el || !root || reachedEnd || searching) return;
+    const io = new IntersectionObserver(
+      (entries) => { if (entries[0].isIntersecting) loadMore(); },
+      { root, rootMargin: '300px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loadMore, reachedEnd, searching, results.length]);
+
+  // 打开详情：初始化其目标列表/分组为当前视图默认值
+  function openDetail(w) {
+    setDetail(w);
+    setDetailList(pickList(w.worldId));
+    setDetailGroup(pickGroup(w.worldId));
+  }
+
+  // 是否还有更多（未到底即可继续加载）
+  const hasMore = searched && !reachedEnd;
 
   async function doLogin(e) {
     e.preventDefault();
@@ -206,7 +274,7 @@ export default function SearchModal({
               <button className="btn primary" disabled={searching}>{searching ? '搜索中…' : '搜索'}</button>
             </form>
 
-            <div className="search-results">
+            <div className="search-results" ref={resultsRef}>
               {searching && <div className="empty">搜索中…</div>}
               {!searching && !searched && <div className="empty">输入关键词开始搜索<br /><span className="dim">提示：也可以直接粘链接添加，无需登录</span></div>}
               {!searching && searched && results.length === 0 && <div className="empty">没有匹配的世界</div>}
@@ -222,8 +290,8 @@ export default function SearchModal({
                       role="button"
                       tabIndex={0}
                       title="查看详情"
-                      onClick={() => setDetail(w)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDetail(w); }}
+                      onClick={() => openDetail(w)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openDetail(w); }}
                     >
                       {w.imageUrl ? <img src={thumbUrl(w.imageUrl, 256)} alt="" loading="lazy" decoding="async"
                         onError={(e) => {
@@ -234,7 +302,7 @@ export default function SearchModal({
                       {w.occupancy > 0 && <span className="r-live"><Icon name="users" size={11} /> {w.occupancy}</span>}
                     </div>
                     <div className="r-body">
-                      <div className="r-name clickable" title={`${w.name}（点击查看详情）`} onClick={() => setDetail(w)}>
+                      <div className="r-name clickable" title={`${w.name}（点击查看详情）`} onClick={() => openDetail(w)}>
                         {w.name}
                         {w.labs && <span className="tag labs">Labs</span>}
                       </div>
@@ -285,6 +353,14 @@ export default function SearchModal({
                   </div>
                 );
               })}
+              {/* 无限下滚哨兵 + 到底提示 */}
+              {searched && !searching && (
+                reachedEnd && results.length > 0
+                  ? <div className="results-end">已经到底了 · 共 {results.length} 个结果</div>
+                  : hasMore
+                    ? <div ref={sentinelRef} className="results-more">{loadingMore ? '加载中…' : '向下滚动加载更多'}</div>
+                    : null
+              )}
             </div>
           </>
         )}
@@ -344,16 +420,67 @@ export default function SearchModal({
                   : <span className="dim">（无标签）</span>}
               </div>
             </div>
+
+            {/* 目标列表 / 子分组：默认当前视图，可在此修改 */}
+            <div className="sd-target">
+              <label>收藏到</label>
+              <div className="sd-target-row">
+                <select
+                  value={detailList}
+                  onChange={(e) => {
+                    setDetailList(e.target.value);
+                    setDetailGroup(''); // 切列表后原分组可能不适用
+                  }}
+                >
+                  {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select>
+                {groupsOf(detailList).length > 0 && (
+                  <select
+                    className="group-select"
+                    value={detailGroup}
+                    onChange={(e) => setDetailGroup(e.target.value)}
+                  >
+                    <option value="">未分组</option>
+                    {groupsOf(detailList).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                  </select>
+                )}
+              </div>
+            </div>
+
             <div className="modal-foot">
               <button className="btn" onClick={() => setDetail(null)}>关闭</button>
               <button
                 className="btn primary"
                 disabled={addingId === detail.worldId}
                 onClick={async () => {
-                  await quickAdd(detail);
-                  setDetail(null);
+                  const listId = detailList || pickList(detail.worldId);
+                  const groupId = detailGroup || '';
+                  if (!listId) return showToast('请先创建列表', 'error');
+                  setAddingId(detail.worldId);
+                  try {
+                    const saved = await api.worlds.create({
+                      listId,
+                      groupId: groupId || null,
+                      url: detail.worldUrl,
+                      name: detail.name,
+                      description: detail.description || '',
+                      imageUrl: detail.imageUrl || '',
+                      authorName: detail.authorName || '',
+                      capacity: detail.capacity ?? null,
+                      tags: cleanTags(detail.tags)
+                    });
+                    onAdded(saved);
+                    const ln = lists.find((l) => l.id === listId)?.name || '';
+                    const gn = groupId ? ` › ${groupName(listId, groupId)}` : '';
+                    showToast(`已收藏到「${ln}${gn}」`);
+                    setDetail(null);
+                  } catch (e) {
+                    showToast(e.message, 'error');
+                  } finally {
+                    setAddingId(null);
+                  }
                 }}
-              ><Icon name="plus" size={13} /> 收藏到「{lists.find((l) => l.id === pickList(detail.worldId))?.name || ''}」</button>
+              ><Icon name="plus" size={13} /> 收藏到「{lists.find((l) => l.id === detailList)?.name || '选择列表'}{detailGroup ? ` › ${groupName(detailList, detailGroup)}` : ''}」</button>
             </div>
           </div>
         </div>

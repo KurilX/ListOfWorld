@@ -204,12 +204,25 @@ export async function searchWorlds({ search = '', sort = 'relevance', order = 'd
     saveCreds(null);
     throw new Error('VRChat 登录已过期，请重新登录');
   }
+  if (res.status === 403) {
+    const body = await res.json().catch(() => ({}));
+    const msg = body?.error?.message || '';
+    // 实测：offset >= 1000 时官方返回「you've gone too far, pagination stops here」，
+    // 这是分页上限而非错误，转成空结果让前端显示「已经到底了」。
+    if (msg.includes('gone too far') || msg.includes('pagination')) {
+      return [];
+    }
+    throw new Error(msg || '搜索被拒绝 (HTTP 403)');
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body?.error?.message || `搜索失败 (HTTP ${res.status})`);
   }
   const arr = await res.json();
-  return arr.map((w) => ({
+  // 实测：列表搜索接口返回的 description 恒为空字符串，只有 GET /worlds/{id} 才有完整简介。
+  // 因此这里对缺失简介的条目补拉详情（并发 6，失败不影响整体）。
+  const enriched = await enrichDescriptions(arr);
+  return enriched.map((w) => ({
     worldId: w.id,
     worldUrl: `https://vrchat.com/world/${w.id}`,
     name: w.name,
@@ -224,4 +237,40 @@ export async function searchWorlds({ search = '', sort = 'relevance', order = 'd
     // 官方 tags 原样返回（含 author_tag_*/system_*/admin_* 前缀），前端负责清洗展示
     tags: Array.isArray(w.tags) ? w.tags : []
   }));
+}
+
+// 批量补齐简介：列表接口不含 description，逐条打详情接口（限并发，单条失败忽略）
+export async function enrichDescriptions(worlds, concurrency = 6) {
+  const need = worlds.filter((w) => !w.description);
+  if (need.length === 0) return worlds;
+
+  const detailCache = new Map();
+  const queue = [...need];
+
+  async function worker() {
+    while (queue.length) {
+      const w = queue.shift();
+      try {
+        const res = await apiFetch(`/worlds/${w.id}`);
+        if (!res.ok) continue;
+        const d = await res.json();
+        if (d?.description) detailCache.set(w.id, d.description);
+      } catch { /* 单条失败忽略 */ }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, need.length) }, worker));
+
+  return worlds.map((w) => (detailCache.has(w.id) ? { ...w, description: detailCache.get(w.id) } : w));
+}
+
+// 单世界详情（供搜索结果补简介用）
+export async function worldDetail(worldId) {
+  const res = await apiFetch(`/worlds/${worldId}`);
+  if (res.status === 401) {
+    saveCreds(null);
+    throw new Error('VRChat 登录已过期，请重新登录');
+  }
+  if (!res.ok) throw new Error(`获取世界详情失败 (HTTP ${res.status})`);
+  return res.json();
 }
