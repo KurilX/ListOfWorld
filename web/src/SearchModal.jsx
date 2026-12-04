@@ -370,17 +370,21 @@ export default function SearchModal({
       {detail && (
         <div className="modal-mask search-detail-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
           <div className="modal search-detail">
+            {/* 封面固定，不随内容滚动 */}
             <div className="sd-cover">
               {detail.imageUrl
                 ? <img src={detail.imageUrl} alt={detail.name}
                        onError={(e) => { e.currentTarget.style.display = 'none'; }} />
                 : <span className="cover-placeholder"><Icon name="globe" size={48} strokeWidth={1.3} /></span>}
+              <button className="sd-close-float" onClick={() => setDetail(null)} title="关闭">
+                <Icon name="close" size={15} />
+              </button>
             </div>
             <div className="sd-head">
               <h3>{detail.name}</h3>
-              <button className="close-x" onClick={() => setDetail(null)} title="关闭"><Icon name="close" size={15} /></button>
             </div>
-            <div className="sd-meta">
+            <div className="sd-scroll">
+              <div className="sd-meta">
               {detail.authorName && <span className="m"><Icon name="user" size={13} /> {detail.authorName}</span>}
               {detail.capacity && <span className="m"><Icon name="users" size={13} /> 容量 ≤{detail.capacity}</span>}
               {detail.occupancy > 0 && <span className="m live"><Icon name="users" size={13} /> 在线 {detail.occupancy}</span>}
@@ -446,6 +450,7 @@ export default function SearchModal({
                 )}
               </div>
             </div>
+            </div>{/* /sd-scroll */}
 
             <div className="modal-foot">
               <button className="btn" onClick={() => setDetail(null)}>关闭</button>
