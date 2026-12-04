@@ -16,6 +16,15 @@ if (isDev) {
 fs.mkdirSync(dataDir, { recursive: true });
 process.env.DATA_DIR = dataDir;
 
+// 操作日志目录：默认写到「安装目录/logs」（不写 C 盘用户目录）
+// 开发模式写项目根 logs/；打包后写 exe 同级 logs/，不可写时由 logger.js 回退到非系统盘
+if (isDev) {
+  process.env.APP_EXE_DIR = path.join(__dirname, '..');
+} else {
+  process.env.APP_EXE_DIR = path.dirname(app.getPath('exe'));
+}
+process.env.APP_VERSION = app.getVersion();
+
 // 静态资源目录：打包后 resources/web-dist（extraResources 复制），开发模式用 web/dist
 const webDist = isDev
   ? path.join(__dirname, '..', 'web', 'dist')

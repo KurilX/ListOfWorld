@@ -6,8 +6,10 @@ import ImportModal from './ImportModal.jsx';
 import AccountModal from './AccountModal.jsx';
 import FavImportModal from './FavImportModal.jsx';
 import PromptDialog from './PromptDialog.jsx';
+import LogPanel from './LogPanel.jsx';
 import Icon from './Icon.jsx';
 import { thumbUrl } from './image-utils.js';
+import { logAction } from './ui-logger.js';
 
 const SORTS = [
   { key: 'createdAt-desc', label: '最新添加', cmp: (a, b) => b.createdAt.localeCompare(a.createdAt) },
@@ -81,6 +83,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [favImportOpen, setFavImportOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const toastTimer = useRef(null);
 
   const setSort = useCallback((key) => {
@@ -404,6 +407,14 @@ export default function App() {
           </span>
           <Icon name="external" size={13} className="go" />
         </button>
+        <button className="account-entry log-entry" onClick={() => { setLogOpen(true); logAction('打开操作日志面板'); }} title="查看操作日志位置与内容">
+          <span className="avatar"><Icon name="note" size={16} /></span>
+          <span className="who">
+            <span className="label">操作日志</span>
+            <span className="sub">查看 / 导出给排查</span>
+          </span>
+          <Icon name="external" size={13} className="go" />
+        </button>
         <div className="sidebar-foot">本地 JSON 存储 · v1<br />v2 规划：VR 显示系统接入</div>
       </aside>
 
@@ -644,6 +655,10 @@ export default function App() {
           onCancel={() => setPromptState(null)}
           onConfirm={(v) => promptState.onConfirm(v)}
         />
+      )}
+
+      {logOpen && (
+        <LogPanel onClose={() => setLogOpen(false)} showToast={showToast} />
       )}
 
       {toast && <div className={`toast ${toast.type}`}>{toast.msg}</div>}

@@ -38,5 +38,10 @@ export const api = {
       const qs = q.toString();
       return request(`/api/vrchat/search${qs ? '?' + qs : ''}`);
     }
+  },
+  logs: {
+    info: () => request('/api/logs/info'),
+    recent: (limit = 200) => request(`/api/logs/recent?limit=${limit}`),
+    client: (events) => request('/api/logs/client', { method: 'POST', body: JSON.stringify({ events }) })
   }
 };

@@ -1,17 +1,21 @@
 import express from 'express';
 import compression from 'compression';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './store.js';
 import { fetchWorldInfo, parseWorldId } from './scraper.js';
 import * as vrchat from './vrchat.js';
+import { initLogger, requestLogger, info as logInfo, warn as logWarn, error as logError, getLogInfo } from './logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5182);
 
 const app = express();
+initLogger();
 app.use(compression()); // gzip：JSON/静态资源压缩率通常 3-5 倍（必须最先注册）
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
+app.use(requestLogger); // 操作日志：记录每个 API 调用
 
 store.load();
 
@@ -442,6 +446,61 @@ app.get('/api/vrchat/search', async (req, res) => {
     res.json(await vrchat.searchWorlds({ search, sort, order, n, offset, releaseStatus }));
   } catch (err) {
     res.status(err.message.includes('过期') || err.message.includes('未登录') ? 401 : 502).json({ error: err.message });
+  }
+});
+
+// ---------- 操作日志接口 ----------
+// 前端「每一步点击」批量上报到这里，与后端 requestLogger 的 API 日志按时间轴合并
+app.post('/api/logs/client', (req, res) => {
+  const { events } = req.body || {};
+  if (!Array.isArray(events) || events.length === 0) return res.json({ ok: true, written: 0 });
+  // 限制单次上报量与单条大小，防止被滥用
+  const capped = events.slice(0, 200);
+  let written = 0;
+  for (const ev of capped) {
+    if (!ev || typeof ev !== 'object') continue;
+    logInfo('ui.' + String(ev.type || 'event').slice(0, 40), {
+      detail: String(ev.detail || '').slice(0, 500),
+      selector: ev.selector ? String(ev.selector).slice(0, 200) : undefined,
+      text: ev.text ? String(ev.text).slice(0, 120) : undefined,
+      route: ev.route ? String(ev.route).slice(0, 120) : undefined,
+      clientTs: ev.t || undefined
+    });
+    written += 1;
+  }
+  res.json({ ok: true, written });
+});
+
+// 查询日志位置与文件列表（UI 用）
+app.get('/api/logs/info', (req, res) => {
+  res.json(getLogInfo());
+});
+
+// 打开日志所在文件夹（由 Electron 主进程处理，浏览器环境返回不可用）
+app.post('/api/logs/reveal', (req, res) => {
+  const info = getLogInfo();
+  // 通过 Electron 的 shell 打开；纯浏览器模式下返回路径让前端提示
+  res.json({ ok: true, dir: info.dir, file: info.file, canReveal: false });
+});
+
+// 导出最近一个日志文件的文本内容（方便用户直接复制粘贴给助手）
+app.get('/api/logs/recent', (req, res) => {
+  const { limit = 500 } = req.query;
+  const info = getLogInfo();
+  if (!info.file || !fs.existsSync(info.file)) {
+    return res.status(404).json({ error: '暂无日志文件' });
+  }
+  try {
+    const lines = fs.readFileSync(info.file, 'utf8').trim().split('\n');
+    const take = Math.min(Math.max(Number(limit) || 500, 1), 5000);
+    res.json({
+      file: info.file,
+      dir: info.dir,
+      totalLines: lines.length,
+      lines: lines.slice(-take)
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

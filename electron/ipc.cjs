@@ -38,6 +38,79 @@ function registerIpcHandlers() {
       return { ok: false, error: String(err) };
     }
   });
+
+  // 打开日志目录（资源管理器）。路径由主进程按环境变量计算，渲染进程不能任意指定，
+  // 防止被前端传任意路径造成越权打开。
+  ipcMain.handle('app:open-log-dir', async (_e, hint) => {
+    try {
+      const dir = resolveLogDir();
+      if (!dir) return { ok: false, error: '日志目录未初始化' };
+      await shell.openPath(dir);
+      return { ok: true, dir };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  // 读取日志尾部（供「查看日志」用，不改动文件）
+  ipcMain.handle('app:read-log-tail', async (_e, lines = 200) => {
+    try {
+      const info = resolveLogFile();
+      if (!info) return { ok: false, error: '暂无日志文件' };
+      const fs = require('node:fs');
+      const all = fs.readFileSync(info.file, 'utf8').trim().split('\n');
+      const n = Math.min(Math.max(Number(lines) || 200, 1), 2000);
+      return { ok: true, file: info.file, dir: info.dir, total: all.length, lines: all.slice(-n) };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+}
+
+// 日志目录解析（与 server/logger.js 保持一致：安装目录/logs → 非系统盘 → 数据目录）
+function resolveLogDir() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const isOnSystemDrive = (p) => /^[cC]:/.test(path.parse(path.resolve(p)).root);
+  const candidates = [];
+  if (process.env.LOG_DIR) candidates.push(process.env.LOG_DIR);
+  // 与 server/logger.js 一致：安装目录在非 C 盘才优先用；在 C 盘则优先非系统盘
+  if (process.env.APP_EXE_DIR && !isOnSystemDrive(process.env.APP_EXE_DIR)) {
+    candidates.push(path.join(process.env.APP_EXE_DIR, 'logs'));
+  }
+  for (const d of ['D:', 'E:', 'F:', 'G:']) {
+    if (fs.existsSync(d + path.sep)) candidates.push(path.join(d, 'ListOfWorld-Logs'));
+  }
+  if (process.env.APP_EXE_DIR) candidates.push(path.join(process.env.APP_EXE_DIR, 'logs'));
+  if (process.env.DATA_DIR) candidates.push(path.join(process.env.DATA_DIR, 'logs'));
+
+  for (const c of candidates) {
+    try {
+      fs.mkdirSync(c, { recursive: true });
+      const probe = path.join(c, '.write-probe');
+      fs.writeFileSync(probe, 'ok');
+      fs.unlinkSync(probe);
+      return c;
+    } catch { /* 试下一个 */ }
+  }
+  return process.env.DATA_DIR ? path.join(process.env.DATA_DIR, 'logs') : null;
+}
+
+function resolveLogFile() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = resolveLogDir();
+  if (!dir) return null;
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((f) => f.endsWith('.jsonl'))
+      .map((f) => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.m - a.m);
+    if (!files.length) return null;
+    return { dir, file: path.join(dir, files[0].f) };
+  } catch {
+    return null;
+  }
 }
 
 module.exports = { registerIpcHandlers, writeClipboard, readClipboard };
