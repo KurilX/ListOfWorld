@@ -3,9 +3,9 @@ import { api } from './api.js';
 import Icon from './Icon.jsx';
 
 // 批量导入：粘贴多行世界 URL/ID
-export default function ImportModal({ lists, defaultListId, onClose, onImported, showToast }) {
+export default function ImportModal({ lists, defaultListId, defaultGroupId = '', onClose, onImported, showToast }) {
   const [listId, setListId] = useState(defaultListId || '');
-  const [groupId, setGroupId] = useState('');
+  const [groupId, setGroupId] = useState(defaultGroupId || '');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);

@@ -130,6 +130,10 @@ export default function App() {
   const listName = (id) => lists.find((l) => l.id === id)?.name || '未知列表';
   const groupName = (gid) => activeListObj?.groups?.find((g) => g.id === gid)?.name || null;
 
+  // 当前视图目标：正在查看的列表 + 分组。收藏/导入/添加都默认落到这里。
+  const defaultTargetListId = activeList === ALL ? (lists[0]?.id || '') : activeList;
+  const defaultTargetGroupId = activeList === ALL ? '' : (activeGroup || '');
+
   // ---------- 分页 ----------
   // 每页固定 50 条。之前用无限滚动，数据一多就得一直下拉，找东西很费劲；
   // 改成分页后可以直接跳到目标页，也保证单页 DOM 数量可控（性能）。
@@ -572,7 +576,8 @@ export default function App() {
           mode={modal.mode}
           world={modal.world}
           lists={lists}
-          defaultListId={activeList === ALL ? lists[0]?.id : activeList}
+          defaultListId={defaultTargetListId}
+          defaultGroupId={defaultTargetGroupId}
           onClose={() => setModal(null)}
           onSaved={(saved, isEdit) => {
             setWorlds((p) => (isEdit ? p.map((x) => (x.id === saved.id ? saved : x)) : [...p, saved]));
@@ -585,8 +590,9 @@ export default function App() {
       {searchOpen && (
         <SearchModal
           lists={lists}
-          defaultListId={activeList === ALL ? lists[0]?.id : activeList}
-          ownedIds={new Set(worlds.map((w) => w.worldId))}
+          defaultListId={defaultTargetListId}
+          defaultGroupId={defaultTargetGroupId}
+          ownedKeys={new Set(worlds.map((w) => `${w.listId}::${w.groupId || ''}::${w.worldId}`))}
           onClose={() => setSearchOpen(false)}
           onAdded={(w) => setWorlds((p) => [...p, w])}
           showToast={showToast}
@@ -596,7 +602,8 @@ export default function App() {
       {importOpen && (
         <ImportModal
           lists={lists}
-          defaultListId={activeList === ALL ? lists[0]?.id : activeList}
+          defaultListId={defaultTargetListId}
+          defaultGroupId={defaultTargetGroupId}
           onClose={() => setImportOpen(false)}
           onImported={(imported) => setWorlds((p) => [...p, ...imported])}
           showToast={showToast}
@@ -644,11 +651,11 @@ export default function App() {
   );
 }
 
-function WorldModal({ mode, world, lists, defaultListId, onClose, onSaved, showToast }) {
+function WorldModal({ mode, world, lists, defaultListId, defaultGroupId = '', onClose, onSaved, showToast }) {
   const isEdit = mode === 'edit';
   const [form, setForm] = useState({
     listId: world?.listId || defaultListId || '',
-    groupId: world?.groupId || '',
+    groupId: world?.groupId || defaultGroupId || '',
     url: world?.url || '',
     name: world?.name || '',
     description: world?.description || '',

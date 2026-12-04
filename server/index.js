@@ -87,8 +87,15 @@ app.post('/api/worlds', async (req, res) => {
   }
 
   const worldId = parseWorldId(url);
-  const dup = db.worlds.find((w) => w.worldId === worldId);
-  if (dup) return res.status(409).json({ error: `该世界已在「${db.lists.find((l) => l.id === dup.listId)?.name || '其他'}」列表中` });
+  // 唯一性判定限定在「同一列表 + 同一分组」内：同一个世界允许因不同用途被收进不同分组
+  const targetGroupId = (groupId && list.groups?.find((g) => g.id === groupId)) ? groupId : null;
+  const dup = db.worlds.find(
+    (w) => w.worldId === worldId && w.listId === listId && (w.groupId || null) === targetGroupId
+  );
+  if (dup) {
+    const grpName = targetGroupId ? (list.groups.find((g) => g.id === targetGroupId)?.name || '该分组') : '未分组';
+    return res.status(409).json({ error: `该世界已在「${list.name} › ${grpName}」中` });
+  }
 
   // 名称 + 情报字段都为空时才走抓取（搜索收藏/手填场景不需要再抓）
   let info = null;
@@ -158,10 +165,15 @@ app.post('/api/worlds/import-bulk', async (req, res) => {
   }
 
   const results = { imported: [], duplicates: [], failed: [] };
+  const targetGroupId = group ? group.id : null;
   for (const worldId of ids) {
-    const dup = db.worlds.find((w) => w.worldId === worldId);
+    // 只在同一列表+同一分组内判重；跨分组重复收藏是允许的
+    const dup = db.worlds.find(
+      (w) => w.worldId === worldId && w.listId === listId && (w.groupId || null) === targetGroupId
+    );
     if (dup) {
-      results.duplicates.push({ worldId, name: dup.name });
+      const grpName = group ? group.name : '未分组';
+      results.duplicates.push({ worldId, name: dup.name, reason: `已在「${list.name} › ${grpName}」中` });
       continue;
     }
     try {
@@ -238,9 +250,13 @@ app.post('/api/worlds/import-favorites', async (req, res) => {
   let seq = 0;
   for (const g of fav.groups) {
     for (const worldId of g.worldIds) {
-      const dup = db.worlds.find((w) => w.worldId === worldId);
+      // 同一列表+同一分组内判重；同一世界可同时存在于多个分组
+      const gid = groupMap[g.key] || null;
+      const dup = db.worlds.find(
+        (w) => w.worldId === worldId && w.listId === listId && (w.groupId || null) === gid
+      );
       if (dup) {
-        results.duplicates.push({ worldId, name: dup.name });
+        results.duplicates.push({ worldId, name: dup.name, reason: `已在「${list.name} › ${g.name}」中` });
         continue;
       }
       try {
@@ -250,7 +266,7 @@ app.post('/api/worlds/import-favorites', async (req, res) => {
         const world = {
           id: store.genId('w'),
           listId,
-          groupId: groupMap[g.key] || null,
+          groupId: gid,
           worldId,
           url: info.worldUrl,
           name: info.name || worldId,

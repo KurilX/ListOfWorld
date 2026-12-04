@@ -21,7 +21,15 @@ function cleanTags(rawTags) {
     .filter(Boolean);
 }
 
-export default function SearchModal({ lists, defaultListId, ownedIds = new Set(), onClose, onAdded, showToast }) {
+export default function SearchModal({
+  lists,
+  defaultListId,
+  defaultGroupId = '',
+  ownedKeys = new Set(), // Set of `${listId}::${groupId||''}::${worldId}`
+  onClose,
+  onAdded,
+  showToast
+}) {
   const [st, setSt] = useState({ loading: true });
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('relevance');
@@ -29,9 +37,19 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [addingId, setAddingId] = useState(null);
-  const [listSel, setListSel] = useState({}); // worldId -> listId
+  const [listSel, setListSel] = useState({});   // worldId -> listId
+  const [groupSel, setGroupSel] = useState({}); // worldId -> groupId
+  const [detail, setDetail] = useState(null);   // 详情弹窗的世界对象
   const [login, setLogin] = useState({ username: '', password: '', code: '', need2fa: false, busy: false, error: '' });
   const codeRef = useRef(null);
+
+  // 默认目标：当前视图中正在查看的列表 + 分组
+  const pickList = (worldId) => listSel[worldId] || defaultListId || lists[0]?.id || '';
+  const pickGroup = (worldId) =>
+    (worldId in groupSel ? groupSel[worldId] : defaultGroupId) || '';
+
+  const groupsOf = (listId) => (lists.find((l) => l.id === listId)?.groups) || [];
+  const groupName = (listId, gid) => groupsOf(listId).find((g) => g.id === gid)?.name || '未分组';
 
   useEffect(() => {
     api.vrchat.status()
@@ -98,13 +116,15 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
   }
 
   async function quickAdd(w) {
-    const listId = listSel[w.worldId] || defaultListId;
+    const listId = pickList(w.worldId);
+    const groupId = pickGroup(w.worldId);
     if (!listId) return showToast('请先创建列表', 'error');
     setAddingId(w.worldId);
     try {
       // 透传搜索结果已有的情报字段，收藏后立即有封面/简介，无需再抓
       const saved = await api.worlds.create({
         listId,
+        groupId: groupId || null,
         url: w.worldUrl,
         name: w.name,
         description: w.description || '',
@@ -114,7 +134,8 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
         tags: cleanTags(w.tags)
       });
       onAdded(saved);
-      showToast(`已收藏「${saved.name}」`);
+      const gName = groupId ? ` › ${groupName(listId, groupId)}` : '';
+      showToast(`已收藏到「${lists.find((l) => l.id === listId)?.name || ''}${gName}」`);
     } catch (e) {
       showToast(e.message, 'error');
     } finally {
@@ -190,22 +211,19 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
               {!searching && !searched && <div className="empty">输入关键词开始搜索<br /><span className="dim">提示：也可以直接粘链接添加，无需登录</span></div>}
               {!searching && searched && results.length === 0 && <div className="empty">没有匹配的世界</div>}
               {!searching && results.map((w) => {
-                const exists = ownedIds.has(w.worldId);
+                const curList = pickList(w.worldId);
+                const curGroup = pickGroup(w.worldId);
+                const exists = ownedKeys.has(`${curList}::${curGroup}::${w.worldId}`);
                 const tags = cleanTags(w.tags);
                 return (
                   <div className="result-card" key={w.worldId}>
-                    <a
+                    <div
                       className="r-cover"
-                      href={w.worldUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="在 VRChat 官网打开"
-                      onClick={(e) => {
-                        if (window.electronAPI?.openExternal) {
-                          e.preventDefault();
-                          window.electronAPI.openExternal(w.worldUrl);
-                        }
-                      }}
+                      role="button"
+                      tabIndex={0}
+                      title="查看详情"
+                      onClick={() => setDetail(w)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDetail(w); }}
                     >
                       {w.imageUrl ? <img src={thumbUrl(w.imageUrl, 256)} alt="" loading="lazy" decoding="async"
                         onError={(e) => {
@@ -214,9 +232,9 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
                           else img.style.display = 'none';
                         }} /> : <span className="cover-placeholder"><Icon name="globe" size={30} strokeWidth={1.4} /></span>}
                       {w.occupancy > 0 && <span className="r-live"><Icon name="users" size={11} /> {w.occupancy}</span>}
-                    </a>
+                    </div>
                     <div className="r-body">
-                      <div className="r-name" title={w.name}>
+                      <div className="r-name clickable" title={`${w.name}（点击查看详情）`} onClick={() => setDetail(w)}>
                         {w.name}
                         {w.labs && <span className="tag labs">Labs</span>}
                       </div>
@@ -227,26 +245,43 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
                       </div>
                       {w.description && <div className="r-desc" title={w.description}>{w.description}</div>}
                       {tags.length > 0 && (
-                        <div className="tags">
-                          {tags.slice(0, 4).map((t, i) => <span className="tag" key={i}>{t}</span>)}
-                          {tags.length > 4 && <span className="tag more">+{tags.length - 4}</span>}
+                        <div className="tags r-tags">
+                          {tags.slice(0, 3).map((t, i) => <span className="tag" key={i}>{t}</span>)}
+                          {tags.length > 3 && <span className="tag more">+{tags.length - 3}</span>}
                         </div>
                       )}
                     </div>
                     <div className="r-actions">
                       <select
-                        value={listSel[w.worldId] || defaultListId || ''}
-                        onChange={(e) => setListSel((p) => ({ ...p, [w.worldId]: e.target.value }))}
+                        value={curList}
+                        onChange={(e) => {
+                          const listId = e.target.value;
+                          setListSel((p) => ({ ...p, [w.worldId]: listId }));
+                          // 切列表后原分组可能不属于新列表，重置为空
+                          setGroupSel((p) => ({ ...p, [w.worldId]: '' }));
+                        }}
                       >
                         {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                       </select>
+                      {groupsOf(curList).length > 0 && (
+                        <select
+                          className="group-select"
+                          value={curGroup}
+                          onChange={(e) => setGroupSel((p) => ({ ...p, [w.worldId]: e.target.value }))}
+                        >
+                          <option value="">未分组</option>
+                          {groupsOf(curList).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                        </select>
+                      )}
                       <button
                         className="btn primary sm"
                         disabled={addingId === w.worldId || exists}
                         onClick={() => quickAdd(w)}
+                        title={exists ? '该分组下已收藏' : '收藏到上方列表/分组'}
                       >
                         {exists ? '已收藏' : addingId === w.worldId ? '…' : '收藏'}
-                      </button>                    </div>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -254,6 +289,75 @@ export default function SearchModal({ lists, defaultListId, ownedIds = new Set()
           </>
         )}
       </div>
+
+      {/* 世界详情（搜索场景）：完整信息 + 逐项收藏 */}
+      {detail && (
+        <div className="modal-mask search-detail-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
+          <div className="modal search-detail">
+            <div className="sd-cover">
+              {detail.imageUrl
+                ? <img src={detail.imageUrl} alt={detail.name}
+                       onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                : <span className="cover-placeholder"><Icon name="globe" size={48} strokeWidth={1.3} /></span>}
+            </div>
+            <div className="sd-head">
+              <h3>{detail.name}</h3>
+              <button className="close-x" onClick={() => setDetail(null)} title="关闭"><Icon name="close" size={15} /></button>
+            </div>
+            <div className="sd-meta">
+              {detail.authorName && <span className="m"><Icon name="user" size={13} /> {detail.authorName}</span>}
+              {detail.capacity && <span className="m"><Icon name="users" size={13} /> 容量 ≤{detail.capacity}</span>}
+              {detail.occupancy > 0 && <span className="m live"><Icon name="users" size={13} /> 在线 {detail.occupancy}</span>}
+              <span className={`badge ${detail.releaseStatus === 'private' ? 'private' : 'public'}`}>
+                {detail.releaseStatus === 'private' ? '私有' : '公开'}
+              </span>
+              {detail.labs && <span className="badge">Labs</span>}
+            </div>
+            <div className="sd-url">
+              <input readOnly value={detail.worldUrl} onFocus={(e) => e.target.select()} />
+              <button className="btn sm" onClick={async () => {
+                try {
+                  if (window.electronAPI?.copyText) {
+                    const r = await window.electronAPI.copyText(detail.worldUrl);
+                    if (r?.ok === false) throw new Error(r.error);
+                  } else {
+                    await navigator.clipboard.writeText(detail.worldUrl);
+                  }
+                  showToast('链接已复制');
+                } catch { showToast('复制失败', 'error'); }
+              }}><Icon name="copy" size={13} /> 复制</button>
+              <a className="btn sm" href={detail.worldUrl} target="_blank" rel="noreferrer"
+                 onClick={(e) => {
+                   if (window.electronAPI?.openExternal) {
+                     e.preventDefault();
+                     window.electronAPI.openExternal(detail.worldUrl);
+                   }
+                 }}><Icon name="external" size={13} /> 打开</a>
+            </div>
+            <div className="sd-body">
+              <label>简介</label>
+              <p>{detail.description || '（无简介）'}</p>
+              <label>标签（{cleanTags(detail.tags).length}）</label>
+              <div className="tags">
+                {cleanTags(detail.tags).length
+                  ? cleanTags(detail.tags).map((t, i) => <span className="tag" key={i}>{t}</span>)
+                  : <span className="dim">（无标签）</span>}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setDetail(null)}>关闭</button>
+              <button
+                className="btn primary"
+                disabled={addingId === detail.worldId}
+                onClick={async () => {
+                  await quickAdd(detail);
+                  setDetail(null);
+                }}
+              ><Icon name="plus" size={13} /> 收藏到「{lists.find((l) => l.id === pickList(detail.worldId))?.name || ''}」</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

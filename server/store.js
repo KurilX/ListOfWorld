@@ -33,6 +33,29 @@ export function load() {
       // 列表补 groups（一级子分组）字段；world 补 groupId
       db.lists.forEach((l) => { if (!Array.isArray(l.groups)) l.groups = []; });
       db.worlds.forEach((w) => { if (w.groupId === undefined) w.groupId = null; });
+
+      // 数据自愈：清洗指向已不存在列表/分组的世界记录，避免「侧栏有计数但列表渲染异常」
+      const listIds = new Set(db.lists.map((l) => l.id));
+      const validPairs = new Set(); // `${listId}::${groupId ?? ''}`
+      for (const l of db.lists) {
+        validPairs.add(`${l.id}::`);
+        for (const g of l.groups) validPairs.add(`${l.id}::${g.id}`);
+      }
+      const before = db.worlds.length;
+      let healed = 0;
+      db.worlds = db.worlds.filter((w) => {
+        if (!listIds.has(w.listId)) { healed += 1; return false; }
+        const key = `${w.listId}::${w.groupId || ''}`;
+        if (w.groupId && !validPairs.has(key)) {
+          w.groupId = null; // 分组已被删除 → 回落到未分组，但保留世界
+          healed += 1;
+        }
+        return true;
+      });
+      if (healed > 0) {
+        console.warn(`[store] 数据自愈：清理/修正了 ${healed} 条记录（${before} → ${db.worlds.length}）`);
+        save();
+      }
     } catch (err) {
       console.error('[store] db.json 解析失败，使用默认数据:', err.message);
       db = JSON.parse(JSON.stringify(DEFAULT_DB));
