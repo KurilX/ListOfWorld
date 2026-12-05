@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Icon from './Icon.jsx';
+import { openInVrchat } from './world-link.js';
 
 // 官方 tags 清洗：author_tag_xxx → xxx；过滤 admin_*/system_* 内部标签
 function cleanTags(rawTags) {
@@ -108,6 +109,15 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
           <div className="url-row">
             <input readOnly value={world.url} onFocus={(e) => e.target.select()} />
             <button className="btn sm" onClick={copyUrl}>{copied === 'url' ? (<><Icon name="check" size={13} /> 已复制</>) : (<><Icon name="copy" size={13} /> 复制</>)}</button>
+            <button
+              className="btn sm play"
+              title="用 vrchat:// 协议启动游戏并进入这个世界"
+              onClick={async () => {
+                const r = await openInVrchat(world.worldId || world.url);
+                if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
+                else showToast(`唤起失败：${r.error}`, 'error');
+              }}
+            ><Icon name="play" size={13} /> 在 VRChat 中打开</button>
             <a
               className="btn sm"
               href={world.url}
@@ -120,7 +130,7 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
                   window.electronAPI.openExternal(world.url);
                 }
               }}
-            ><Icon name="external" size={13} /> 打开</a>
+            ><Icon name="external" size={13} /> 网页</a>
           </div>
         )}
 

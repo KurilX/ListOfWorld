@@ -7,9 +7,14 @@ import AccountModal from './AccountModal.jsx';
 import FavImportModal from './FavImportModal.jsx';
 import PromptDialog from './PromptDialog.jsx';
 import LogPanel from './LogPanel.jsx';
+import SettingsModal from './SettingsModal.jsx';
+import CapturePrompt from './CapturePrompt.jsx';
+import Select from './Select.jsx';
 import Icon from './Icon.jsx';
 import { thumbUrl } from './image-utils.js';
 import { logAction } from './ui-logger.js';
+import { writeClipboardText } from './clipboard.js';
+import { isClipboardWorldLink, parseWorldId, openInVrchat, worldUrl } from './world-link.js';
 
 const SORTS = [
   { key: 'createdAt-desc', label: '最新添加', cmp: (a, b) => b.createdAt.localeCompare(a.createdAt) },
@@ -33,23 +38,7 @@ function fmtDate(iso) {
 // 复制文本：优先走 Electron 预加载桥（主进程 clipboard 不受窗口焦点限制），
 // 其次 navigator.clipboard，最后 execCommand 兜底
 async function copyToClipboard(text) {
-  // Electron 环境
-  if (window.electronAPI?.copyText) {
-    try {
-      const r = await window.electronAPI.copyText(text);
-      if (r?.ok !== false) return;
-    } catch { /* 落到浏览器路径 */ }
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const input = document.createElement('input');
-    input.value = text;
-    document.body.appendChild(input);
-    input.select();
-    document.execCommand('copy');
-    document.body.removeChild(input);
-  }
+  return writeClipboardText(text);
 }
 
 // 生成页码列表：总页数 <= 7 时全显示，否则首尾固定 + 当前页附近，用 '...' 占位
@@ -84,6 +73,9 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [favImportOpen, setFavImportOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 待确认的捕获候选（剪贴板 / 浏览器地址栏）
+  const [captured, setCaptured] = useState([]); // [{ worldId, source }]
   // 账号信息（侧边栏显示头像 + 游戏内名）
   const [account, setAccount] = useState(null);
   const refreshAccount = useCallback(async () => {
@@ -142,6 +134,121 @@ export default function App() {
   // 当前视图目标：正在查看的列表 + 分组。收藏/导入/添加都默认落到这里。
   const defaultTargetListId = activeList === ALL ? (lists[0]?.id || '') : activeList;
   const defaultTargetGroupId = activeList === ALL ? '' : (activeGroup || '');
+
+  // ---------- 自动捕获（剪贴板 / 浏览器地址栏） ----------
+  // 这里只做「收候选 + 去重 + 决定落点」，真正的读剪贴板/读浏览器地址在：
+  //   · Electron：主进程 electron/capture.cjs（不受窗口焦点、跨程序读浏览器地址）
+  //   · 浏览器：本文件下方的 navigator.clipboard 轮询（受权限与焦点限制）
+  const captureState = useRef({
+    settings: null,
+    listId: '',
+    groupId: '',
+    keys: new Set(),   // `${listId}::${groupId}::${worldId}` 已在库里的键
+    seen: new Set()    // 本次会话已提示过的键，避免同一世界反复弹
+  });
+  // 每次渲染同步最新视图与库存，供回调里读（回调本身只注册一次）
+  captureState.current.listId = defaultTargetListId;
+  captureState.current.groupId = defaultTargetGroupId;
+  captureState.current.keys = new Set(worlds.map((w) => `${w.listId}::${w.groupId || ''}::${w.worldId}`));
+
+  const [captureSettings, setCaptureSettings] = useState(null);
+
+  const acceptCaptured = useCallback(async (candidates) => {
+    const st = captureState.current;
+    // 设置还没读回来时按「默认开启 + 跟随视图」处理，避免启动瞬间漏掉捕获
+    const s = st.settings || { enabled: true, clipboard: true, browser: true, autoImport: false, followView: true };
+    if (s.enabled === false) return;
+    // 落点：跟随当前视图（默认）或用户在设置里固定的列表/分组
+    const listId = s.followView !== false ? st.listId : (s.listId || st.listId);
+    const groupId = s.followView !== false ? st.groupId : (s.groupId || '');
+    if (!listId) return;
+
+    const fresh = [];
+    for (const c of candidates) {
+      if (!c?.worldId) continue;
+      const key = `${listId}::${groupId || ''}::${c.worldId}`;
+      if (st.keys.has(key)) continue; // 目标分组里已经有了，静默跳过
+      if (st.seen.has(key)) continue; // 本次会话已经问过
+      st.seen.add(key);
+      fresh.push({ worldId: c.worldId, source: c.source || 'clipboard' });
+    }
+    if (!fresh.length) return;
+
+    if (s.autoImport) {
+      const imported = [];
+      for (const f of fresh) {
+        try {
+          // 名称留空 → 后端自动抓取情报；重复的会 409，直接忽略
+          const saved = await api.worlds.create({ listId, groupId: groupId || null, url: worldUrl(f.worldId) });
+          imported.push(saved);
+        } catch { /* 重复或抓取失败：跳过，不打断批量 */ }
+      }
+      if (imported.length) {
+        setWorlds((p) => [...p, ...imported]);
+        showToast(`已自动导入 ${imported.length} 个捕获到的世界`);
+        logAction(`自动导入捕获世界 ${imported.length} 个`, { source: fresh[0].source, listId, groupId });
+      }
+      return;
+    }
+
+    setCaptured((prev) => {
+      const have = new Set(prev.map((x) => x.worldId));
+      return [...prev, ...fresh.filter((f) => !have.has(f.worldId))];
+    });
+    logAction(`捕获到 ${fresh.length} 个世界（${fresh[0].source}），等待确认`, { listId, groupId });
+  }, [showToast]);
+
+  // 回调可能在监听器注册时闭包过期，用 ref 转一手保证总是跑最新逻辑
+  const acceptRef = useRef(acceptCaptured);
+  useEffect(() => { acceptRef.current = acceptCaptured; }, [acceptCaptured]);
+
+  // 初始化捕获设置 + 订阅主进程事件
+  useEffect(() => {
+    let unsubscribe = null;
+    api.settings.get()
+      .then((res) => {
+        captureState.current.settings = res.capture;
+        setCaptureSettings(res.capture);
+        // 把设置同步给主进程，它据此启动/停止监听
+        if (window.electronAPI?.applyCaptureSettings) {
+          window.electronAPI.applyCaptureSettings(res.capture).catch(() => {});
+        }
+      })
+      .catch(() => { /* 设置读不到就按主进程默认值走 */ });
+
+    if (window.electronAPI?.onCaptureCandidate) {
+      unsubscribe = window.electronAPI.onCaptureCandidate((payload) => {
+        if (payload?.worldId) acceptRef.current([payload]);
+      });
+    }
+    return () => { if (typeof unsubscribe === 'function') unsubscribe(); };
+  }, []);
+
+  // 浏览器版兜底：没有主进程，只能轮询 navigator.clipboard（需要权限 + 窗口聚焦）。
+  // 读不到就静默跳过，绝不弹权限框骚扰。
+  useEffect(() => {
+    if (window.electronAPI?.isElectron) return undefined; // 桌面版由主进程负责
+    if (!captureSettings || captureSettings.enabled === false || captureSettings.clipboard === false) return undefined;
+    if (!navigator.clipboard?.readText) return undefined;
+    let last = '';
+    let stop = false;
+    const tick = async () => {
+      if (stop) return;
+      // 窗口不在前台时不读（浏览器会拒绝，且此时用户也没在看这个页面）
+      if (document.hasFocus()) {
+        try {
+          const txt = await navigator.clipboard.readText();
+          if (txt && txt !== last) {
+            last = txt;
+            if (isClipboardWorldLink(txt)) acceptRef.current([{ worldId: parseWorldId(txt), source: 'clipboard' }]);
+          }
+        } catch { /* 无权限：静默 */ }
+      }
+      if (!stop) setTimeout(tick, 1500);
+    };
+    const t = setTimeout(tick, 1200);
+    return () => { stop = true; clearTimeout(t); };
+  }, [captureSettings]);
 
   // ---------- 分页 ----------
   // 每页固定 50 条。之前用无限滚动，数据一多就得一直下拉，找东西很费劲；
@@ -425,8 +532,22 @@ export default function App() {
           </span>
           <Icon name="external" size={13} className="go" />
         </button>
-        <div className="sidebar-foot">本地 JSON 存储 · v1<br />v2 规划：VR 显示系统接入</div>
-      </aside>
+        <button
+          className="account-entry settings-entry"
+          onClick={() => { setSettingsOpen(true); logAction('打开设置面板'); }}
+          title="设置：自动捕获世界链接 / 导入落点"
+        >
+          <span className="avatar"><Icon name="gear" size={16} /></span>
+          <span className="who">
+            <span className="label">设置</span>
+            <span className="sub">
+              自动捕获
+              {captureSettings ? (captureSettings.enabled === false ? ' · 已关闭' : ' · 已开启') : ''}
+            </span>
+          </span>
+          <Icon name="external" size={13} className="go" />
+        </button>
+        <div className="sidebar-foot">本地 JSON 存储 · v1<br />v2 规划：VR 显示系统接入</div>      </aside>
 
       <main className="main">
         <header className="toolbar">
@@ -436,14 +557,24 @@ export default function App() {
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
-          <select value={relFilter} onChange={(e) => setRelFilter(e.target.value)} title="按公开/私有过滤">
-            <option value="all">全部</option>
-            <option value="public">公开</option>
-            <option value="private">私有</option>
-          </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </select>
+          <div className="toolbar-sel">
+            <Select
+              value={relFilter}
+              onChange={setRelFilter}
+              options={[{ value: 'all', label: '全部' }, { value: 'public', label: '公开' }, { value: 'private', label: '私有' }]}
+              ariaLabel="按公开/私有过滤"
+              title="按公开/私有过滤"
+            />
+          </div>
+          <div className="toolbar-sel">
+            <Select
+              value={sort}
+              onChange={setSort}
+              options={SORTS.map((s) => ({ value: s.key, label: s.label }))}
+              ariaLabel="排序方式"
+              title="排序方式"
+            />
+          </div>
           <button className="btn" onClick={() => setImportOpen(true)}><Icon name="download" size={14} /> 导入</button>
           <button className="btn" onClick={() => setSearchOpen(true)}><Icon name="search" size={14} /> 搜索 VRChat</button>
           <button className="btn primary" onClick={() => setModal({ mode: 'add' })}>
@@ -510,18 +641,25 @@ export default function App() {
                     <div className="card-foot">
                       <span className="badge">{listName(w.listId)}</span>
                       <span className="spacer" />
-                      <button className="icon-btn" title="复制世界名" onClick={async () => {
-                        await copyToClipboard(w.name);
-                        showToast('世界名已复制');
-                      }}><Icon name="copy" size={14} /></button>
-                      <button className="icon-btn" title="复制作者名" onClick={async () => {
-                        if (!w.authorName) return showToast('该世界没有作者信息', 'error');
-                        await copyToClipboard(w.authorName);
-                        showToast('作者名已复制');
-                      }}><Icon name="user" size={14} /></button>
-                      <button className="icon-btn" title="编辑" onClick={() => setModal({ mode: 'edit', world: w })}><Icon name="edit" size={14} /></button>
-                      <button className="icon-btn" title="重新抓取" onClick={() => refreshWorld(w)}><Icon name="refresh" size={14} /></button>
-                      <button className="icon-btn danger" title="移除" onClick={() => deleteWorld(w)}><Icon name="trash" size={14} /></button>
+                      <div className="card-actions">
+                        <button className="icon-btn" title="在 VRChat 里打开（vrchat:// 协议）" onClick={async () => {
+                          const r = await openInVrchat(w.worldId);
+                          if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
+                          else showToast(`唤起失败：${r.error}`, 'error');
+                        }}><Icon name="play" size={14} /></button>
+                        <button className="icon-btn" title="复制世界名" onClick={async () => {
+                          await copyToClipboard(w.name);
+                          showToast('世界名已复制');
+                        }}><Icon name="copy" size={14} /></button>
+                        <button className="icon-btn" title="复制作者名" onClick={async () => {
+                          if (!w.authorName) return showToast('该世界没有作者信息', 'error');
+                          await copyToClipboard(w.authorName);
+                          showToast('作者名已复制');
+                        }}><Icon name="user" size={14} /></button>
+                        <button className="icon-btn" title="编辑" onClick={() => setModal({ mode: 'edit', world: w })}><Icon name="edit" size={14} /></button>
+                        <button className="icon-btn" title="重新抓取" onClick={() => refreshWorld(w)}><Icon name="refresh" size={14} /></button>
+                        <button className="icon-btn danger" title="移除" onClick={() => deleteWorld(w)}><Icon name="trash" size={14} /></button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -672,6 +810,31 @@ export default function App() {
         <LogPanel onClose={() => setLogOpen(false)} showToast={showToast} />
       )}
 
+      {settingsOpen && (
+        <SettingsModal
+          lists={lists}
+          currentTarget={{ listId: defaultTargetListId, groupId: defaultTargetGroupId }}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={(cap) => {
+            captureState.current.settings = cap;
+            setCaptureSettings(cap);
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {captured.length > 0 && (
+        <CapturePrompt
+          items={captured}
+          lists={lists}
+          defaultListId={defaultTargetListId}
+          defaultGroupId={defaultTargetGroupId}
+          onImported={(imported) => setWorlds((p) => [...p, ...imported])}
+          onDismiss={() => setCaptured([])}
+          showToast={showToast}
+        />
+      )}
+
       {toast && <div className={`toast ${toast.type}`}>{toast.msg}</div>}
     </div>
   );
@@ -695,8 +858,7 @@ function WorldModal({ mode, world, lists, defaultListId, defaultGroupId = '', on
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
 
   // 切换列表时，若当前分组不属于新列表则清空，避免提交悬空 groupId
-  function onListChange(e) {
-    const listId = e.target.value;
+  function onListChange(listId) {
     const groups = lists.find((l) => l.id === listId)?.groups || [];
     setForm((p) => ({
       ...p,
@@ -767,15 +929,23 @@ function WorldModal({ mode, world, lists, defaultListId, defaultGroupId = '', on
         <h3>{isEdit ? `编辑「${world.name}」` : '添加世界'}</h3>
 
         <label>所属列表</label>
-        <select value={form.listId} onChange={onListChange}>
-          {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
+        <Select
+          value={form.listId}
+          onChange={onListChange}
+          options={lists.map((l) => ({ value: l.id, label: l.name }))}
+          ariaLabel="所属列表"
+          placeholder="选择列表"
+        />
 
         <label>子分组（可选）</label>
-        <select value={form.groupId} onChange={set('groupId')}>
-          <option value="">未分组</option>
-          {currentGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select>
+        <Select
+          value={form.groupId}
+          onChange={(v) => setForm((p) => ({ ...p, groupId: v }))}
+          options={[{ value: '', label: '未分组' }, ...currentGroups.map((g) => ({ value: g.id, label: g.name }))]}
+          ariaLabel="子分组"
+          placeholder="未分组"
+          emptyText="该列表下还没有子分组"
+        />
 
         <label>世界链接 *</label>
         <div className="row">

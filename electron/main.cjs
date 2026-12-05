@@ -39,6 +39,8 @@ if (!gotLock) {
 
 let serverHandle = null;
 let mainWindow = null;
+let capture = null;
+let captureSettings = { enabled: true, clipboard: true, browser: true, autoImport: false };
 
 function createWindow(port) {
   mainWindow = new BrowserWindow({
@@ -98,6 +100,48 @@ app.whenReady().then(async () => {
     });
     const port = await waitPort();
     createWindow(port);
+
+    // ---------- 捕获器：剪贴板 / 浏览器地址栏 ----------
+    // 只负责发现候选并通知渲染进程，导入由用户在前端弹窗里确认。
+    const { CaptureManager } = require('./capture.cjs');
+    const { ipcMain } = require('electron');
+    capture = new CaptureManager({
+      getWindow: () => mainWindow,
+      getSettings: () => captureSettings,
+      log: (m) => { try { console.log('[capture]', m); } catch { /* ignore */ } }
+    });
+
+    // 渲染进程把当前设置（来自 /api/settings）同步过来
+    ipcMain.handle('app:capture-settings', (_e, settings) => {
+      if (settings && typeof settings === 'object') {
+        captureSettings = {
+          enabled: settings.enabled !== false,
+          clipboard: settings.clipboard !== false,
+          browser: settings.browser !== false,
+          autoImport: settings.autoImport === true
+        };
+        capture.applySettings(captureSettings);
+      }
+      return { ok: true, settings: captureSettings };
+    });
+
+    // 启动时先把库里的设置读出来，避免「用户关了捕获但启动瞬间仍在监听」
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/settings`);
+      const body = await res.json();
+      const cap = body?.capture;
+      if (cap && typeof cap === 'object') {
+        captureSettings = {
+          enabled: cap.enabled !== false,
+          clipboard: cap.clipboard !== false,
+          browser: cap.browser !== false,
+          autoImport: cap.autoImport === true
+        };
+      }
+    } catch { /* 读不到就按默认值（开启） */ }
+
+    capture.start();
+    capture.applySettings(captureSettings);
   } catch (err) {
     console.error('启动失败:', err);
     dialog.showErrorBox('世界藏书馆启动失败', String(err?.stack || err));
@@ -106,6 +150,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', async () => {
+  if (capture) capture.stop();
   if (serverHandle?.close) await serverHandle.close();
   app.quit();
 });

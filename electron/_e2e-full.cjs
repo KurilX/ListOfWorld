@@ -196,8 +196,16 @@ app.whenReady().then(async () => {
   seeded?.id ? pass(`G0 API 种入测试世界 (${seeded.name})`) : fail(`G0 种数据失败 ${JSON.stringify(seeded)}`);
 
   await win.reload();
-  await sleep(2200);
+  // 等首屏真的拿到数据（reload 后 React 还要拉一次 lists/worlds，固定 sleep 不稳）
+  for (let i = 0; i < 50; i += 1) {
+    const ready = await js(`!document.querySelector('.content')?.innerText?.includes('加载中')`).catch(() => false);
+    if (ready) break;
+    await sleep(200);
+  }
+  await sleep(400);
 
+  const g3dbg = await js(`({ cards: document.querySelectorAll('.card').length, content: document.querySelector('.content')?.innerText?.slice(0,160) })`);
+  console.log('G3 debug:', JSON.stringify(g3dbg));
   const worldAdded = await js(`document.querySelector('.content').innerText.includes('E2E测试世界')`);
   worldAdded ? pass('G3 世界在列表中渲染') : fail('G3 世界未渲染');
 
@@ -240,24 +248,31 @@ app.whenReady().then(async () => {
   } else fail(`G4 详情弹窗: ${detailOk}`);
 
   // ---------- H. 排序持久化 ----------
-  const sortSelects = await js(`document.querySelectorAll('.toolbar select').length`);
-  if (sortSelects >= 2) {
-    await js(`
+  // 注意：下拉已从原生 <select> 换成自绘 .sel（原生弹层在 Electron 里会打不开），
+  // 所以这里点开自绘下拉选「名称 A→Z」。
+  const sortSels = await js(`document.querySelectorAll('.toolbar .sel').length`);
+  if (sortSels >= 2) {
+    await js(`document.querySelectorAll('.toolbar .sel')[1].click()`);
+    await sleep(300);
+    const pickName = await js(`
       (() => {
-        const sel = document.querySelectorAll('.toolbar select')[1];
-        sel.value = 'name-asc';
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        const o = [...document.querySelectorAll('.sel-pop .sel-opt')].find(e => e.textContent.trim() === '名称 A→Z');
+        if (!o) return 'no-opt';
+        o.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        return 'ok';
       })()
     `);
     await sleep(500);
     const stored = await js(`localStorage.getItem('wc_sort')`);
-    stored === 'name-asc' ? pass(`H1 排序写入 localStorage (${stored})`) : fail(`H1 排序持久化 ${stored}`);
+    (pickName === 'ok' && stored === 'name-asc')
+      ? pass(`H1 排序写入 localStorage (${stored})`)
+      : fail(`H1 排序持久化 pick=${pickName} stored=${stored}`);
 
     await win.reload();
     await sleep(2200);
-    const restored = await js(`document.querySelectorAll('.toolbar select')[1]?.value`);
+    const restored = await js(`document.querySelectorAll('.toolbar .sel')[1]?.dataset.selectValue`);
     restored === 'name-asc' ? pass(`H2 刷新后排序保持 (${restored})`) : fail(`H2 刷新后排序 ${restored}`);
-  } else fail(`H 排序下拉缺失 ${sortSelects}`);
+  } else fail(`H 排序下拉缺失 ${sortSels}`);
 
   // ---------- I. 删除确认（自绘） ----------
   const delClick = await js(`
@@ -302,9 +317,18 @@ app.whenReady().then(async () => {
   const importOk = await js(`document.querySelectorAll('.import-modal').length`);
   if (importOk === 1) {
     pass('L1 批量导入弹窗打开');
-    const groupSel = await js(`document.querySelectorAll('.import-modal select').length`);
-    groupSel >= 2 ? pass(`L2 导入弹窗含子分组选择 (${groupSel} 个下拉)`) : fail(`L2 导入弹窗下拉 ${groupSel}`);
-    await js(`document.querySelector('.import-modal .close-x')?.click()`);
+    const groupSel = await js(`document.querySelectorAll('.import-modal .sel').length`);
+    groupSel >= 2 ? pass(`L2 导入弹窗含子分组下拉 (${groupSel} 个)`) : fail(`L2 导入弹窗下拉 ${groupSel}`);
+    // 子分组下拉必须能真的展开（本次修复的 bug）
+    await js(`document.querySelectorAll('.import-modal .sel')[1]?.click()`);
+    await sleep(350);
+    const popN = await js(`document.querySelectorAll('.sel-pop .sel-opt').length`);
+    popN > 0 ? pass(`L3 子分组下拉可展开（${popN} 个选项）`) : fail(`L3 子分组下拉未展开 ${popN}`);
+    await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await sleep(250);
+    await js(`document.querySelector('.import-modal .modal-foot .btn')?.click()`);
+    await sleep(300);
   } else fail(`L1 导入弹窗 ${importOk}`);
 
   // ---------- 汇总 ----------

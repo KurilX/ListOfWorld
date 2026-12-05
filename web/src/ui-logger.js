@@ -50,6 +50,10 @@ function meaningfulText(el) {
   if (tag === 'select') {
     return safeText(el.options?.[el.selectedIndex]?.text || el.value, 40);
   }
+  // 自绘下拉（.sel）：读它当前的 data-select-value + 显示的文案
+  if (el.dataset?.selectValue !== undefined) {
+    return safeText(el.textContent || el.dataset.selectValue, 40);
+  }
   return safeText(el.innerText || el.textContent || el.value, 80);
 }
 
@@ -106,7 +110,7 @@ export function startUILogging() {
 
   // 1) 点击：捕获阶段，任何元素的点击都会记录
   document.addEventListener('click', (e) => {
-    const el = e.target.closest?.('button, a, select, input, [role="button"], .card, .nav-item, .nav-subitem, .icon-btn, .pager-num, .pager-btn') || e.target;
+    const el = e.target.closest?.('button, a, select, input, [role="button"], [role="option"], .card, .nav-item, .nav-subitem, .icon-btn, .pager-num, .pager-btn, .sel, .sel-opt, .set-row, .cap-row') || e.target;
     const desc = describe(el);
     const txt = meaningfulText(el);
     enqueue('click', `点击 ${desc}${txt ? ` 「${txt}」` : ''}`, { selector: desc, text: txt });
@@ -119,7 +123,6 @@ export function startUILogging() {
     const txt = meaningfulText(el);
     enqueue('change', `变更 ${desc} → ${txt}`, { selector: desc, text: txt });
   }, true);
-
   // 3) 表单提交
   document.addEventListener('submit', (e) => {
     enqueue('submit', `提交表单 ${describe(e.target)}`);

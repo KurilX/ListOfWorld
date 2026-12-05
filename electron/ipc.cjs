@@ -26,13 +26,39 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('app:read-text', async () => {
+    try {
+      const text = await readClipboard();
+      return { ok: true, text: String(text ?? '') };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
   ipcMain.handle('app:open-external', async (_e, url) => {
     try {
-      const u = new URL(String(url));
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      const raw = String(url);
+      const u = new URL(raw);
+      // vrchat: 是「在 VRChat 里打开世界」的自定义协议（官网同样用法），
+      // 其它自定义协议一律拒绝，避免被前端当成任意命令执行器。
+      if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'vrchat:') {
         return { ok: false, error: '不支持的链接协议' };
       }
-      await shell.openExternal(u.href);
+      await shell.openExternal(raw);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  // 「在 VRChat 里打开世界」：先试自定义协议；失败时返回错误让前端给出可操作提示
+  ipcMain.handle('app:launch-vrchat', async (_e, launchUrl) => {
+    try {
+      const raw = String(launchUrl);
+      if (!/^vrchat:\/\/launch\?/i.test(raw)) {
+        return { ok: false, error: '不是有效的 VRChat 启动链接' };
+      }
+      await shell.openExternal(raw);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: String(err) };

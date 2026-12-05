@@ -19,6 +19,46 @@ app.use(requestLogger); // 操作日志：记录每个 API 调用
 
 store.load();
 
+// ---------- 设置 ----------
+// 目前只有 capture（捕获）一组：剪贴板 / 浏览器地址捕获开关与默认落点。
+// 用 PATCH 做局部合并，避免前端漏传字段把设置冲掉。
+app.get('/api/settings', (req, res) => {
+  const db = store.get();
+  res.json({ capture: db.settings.capture, dataDir: process.env.DATA_DIR || null });
+});
+
+app.patch('/api/settings', (req, res) => {
+  const db = store.get();
+  const body = req.body || {};
+  if (body.capture && typeof body.capture === 'object') {
+    const next = { ...db.settings.capture };
+    const boolKeys = ['enabled', 'clipboard', 'browser', 'autoImport', 'followView'];
+    for (const k of boolKeys) {
+      if (typeof body.capture[k] === 'boolean') next[k] = body.capture[k];
+    }
+    // 固定落点：listId 必须存在；groupId 允许空（未分组）
+    if (typeof body.capture.listId === 'string') {
+      if (body.capture.listId && !db.lists.some((l) => l.id === body.capture.listId)) {
+        return res.status(400).json({ error: '目标列表不存在' });
+      }
+      next.listId = body.capture.listId || '';
+    }
+    if (body.capture.groupId !== undefined) {
+      const gid = body.capture.groupId || null;
+      if (gid) {
+        const list = db.lists.find((l) => l.id === (next.listId || db.lists[0]?.id));
+        if (!list || !(list.groups || []).some((g) => g.id === gid)) {
+          return res.status(400).json({ error: '目标子分组不存在' });
+        }
+      }
+      next.groupId = gid;
+    }
+    db.settings.capture = next;
+    store.save();
+  }
+  res.json({ capture: db.settings.capture });
+});
+
 // ---------- lists ----------
 app.get('/api/lists', (req, res) => {
   const db = store.get();

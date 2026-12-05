@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from './api.js';
 import Icon from './Icon.jsx';
+import Select from './Select.jsx';
 
 // 一键导入 VRChat 官方收藏夹
 export default function FavImportModal({ lists, defaultListId, onImported, onClose, showToast }) {
@@ -61,9 +62,13 @@ export default function FavImportModal({ lists, defaultListId, onImported, onClo
         )}
 
         <label>导入到列表</label>
-        <select value={listId} onChange={(e) => setListId(e.target.value)}>
-          {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
+        <Select
+          value={listId}
+          onChange={setListId}
+          options={lists.map((l) => ({ value: l.id, label: l.name }))}
+          ariaLabel="导入到列表"
+          placeholder="选择列表"
+        />
 
         {result && (
           <div className="import-result">

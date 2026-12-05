@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { api } from './api.js';
 import Icon from './Icon.jsx';
+import Select from './Select.jsx';
+import { readClipboardText } from './clipboard.js';
 
 // 批量导入：粘贴多行世界 URL/ID
 export default function ImportModal({ lists, defaultListId, defaultGroupId = '', onClose, onImported, showToast }) {
@@ -9,8 +11,34 @@ export default function ImportModal({ lists, defaultListId, defaultGroupId = '',
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [pasting, setPasting] = useState(false);
 
   const lineCount = (text.match(/(?:wrld|world)_[\w-]+/g) || []).length;
+  const groups = (lists.find((l) => l.id === listId)?.groups) || [];
+
+  // 一键粘贴剪贴板：VR 里用虚拟键盘 Ctrl+V 很难按，给个按钮直接读系统剪贴板
+  const pasteClipboard = useCallback(async () => {
+    setPasting(true);
+    try {
+      const clip = await readClipboardText();
+      if (!clip || !clip.trim()) {
+        showToast('剪贴板是空的', 'error');
+        return;
+      }
+      const hit = (clip.match(/(?:wrld|world)_[\w-]+/g) || []).length;
+      if (!hit) {
+        showToast('剪贴板里没有识别到世界链接（wrld_xxx）', 'error');
+        return;
+      }
+      // 追加而不是覆盖：多次复制可以累积成一批
+      setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${clip.trim()}` : clip.trim()));
+      showToast(`已粘贴剪贴板内容（识别到 ${hit} 个世界）`);
+    } catch (e) {
+      showToast(`读取剪贴板失败：${e.message}`, 'error');
+    } finally {
+      setPasting(false);
+    }
+  }, [showToast]);
 
   async function doImport() {
     if (!listId) return showToast('请选择列表', 'error');
@@ -42,19 +70,42 @@ export default function ImportModal({ lists, defaultListId, defaultGroupId = '',
         <p className="hint">每行一个世界链接（或 wrld_ ID），自动抓取名称/封面/简介等情报，已收藏的自动跳过。也支持直接粘贴带文字的整段内容，会自动提取其中的链接。</p>
 
         <label>导入到列表</label>
-        <select value={listId} onChange={(e) => { setListId(e.target.value); setGroupId(''); }}>
-          {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
+        <Select
+          value={listId}
+          onChange={(v) => { setListId(v); setGroupId(''); }}
+          options={lists.map((l) => ({ value: l.id, label: l.name }))}
+          placeholder="选择列表"
+          ariaLabel="导入到列表"
+          emptyText="（还没有列表）"
+        />
 
         <label>导入到子分组（可选）</label>
-        <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-          <option value="">未分组</option>
-          {((lists.find((l) => l.id === listId)?.groups) || []).map((g) => (
-            <option key={g.id} value={g.id}>{g.name}</option>
-          ))}
-        </select>
+        <Select
+          value={groupId}
+          onChange={setGroupId}
+          options={[
+            { value: '', label: '未分组' },
+            ...groups.map((g) => ({ value: g.id, label: g.name }))
+          ]}
+          placeholder="未分组"
+          ariaLabel="导入到子分组"
+        />
+        {groups.length === 0 && (
+          <p className="hint">该列表下还没有子分组，导入后会落在「未分组」。可在左侧列表下点「新建分组」。</p>
+        )}
 
-        <label>世界链接（已识别 {lineCount} 个）</label>
+        <div className="label-row">
+          <label>世界链接（已识别 {lineCount} 个）</label>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={pasteClipboard}
+            disabled={pasting}
+            title="把系统剪贴板里的内容粘贴进来（VR 下不用按 Ctrl+V）"
+          >
+            <Icon name="clipboard" size={13} /> {pasting ? '读取中…' : '粘贴剪贴板'}
+          </button>
+        </div>
         <textarea
           rows={9}
           value={text}

@@ -10,6 +10,10 @@ async function request(url, options = {}) {
 }
 
 export const api = {
+  settings: {
+    get: () => request('/api/settings'),
+    update: (payload) => request('/api/settings', { method: 'PATCH', body: JSON.stringify(payload) })
+  },
   lists: {
     list: () => request('/api/lists'),
     create: (name) => request('/api/lists', { method: 'POST', body: JSON.stringify({ name }) }),

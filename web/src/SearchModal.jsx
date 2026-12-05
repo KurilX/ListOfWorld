@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from './api.js';
 import Icon from './Icon.jsx';
+import Select from './Select.jsx';
 import { thumbUrl } from './image-utils.js';
+import { openInVrchat } from './world-link.js';
 
 const SORTS = [
   { key: 'relevance', label: '相关度' },
@@ -320,26 +322,25 @@ export default function SearchModal({
                       )}
                     </div>
                     <div className="r-actions">
-                      <select
+                      <Select
                         value={curList}
-                        onChange={(e) => {
-                          const listId = e.target.value;
-                          setListSel((p) => ({ ...p, [w.worldId]: listId }));
+                        onChange={(v) => {
+                          setListSel((p) => ({ ...p, [w.worldId]: v }));
                           // 切列表后原分组可能不属于新列表，重置为空
                           setGroupSel((p) => ({ ...p, [w.worldId]: '' }));
                         }}
-                      >
-                        {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                      </select>
+                        options={lists.map((l) => ({ value: l.id, label: l.name }))}
+                        ariaLabel="收藏到列表"
+                        className="sel-sm"
+                      />
                       {groupsOf(curList).length > 0 && (
-                        <select
-                          className="group-select"
+                        <Select
+                          className="sel-sm sel-group"
                           value={curGroup}
-                          onChange={(e) => setGroupSel((p) => ({ ...p, [w.worldId]: e.target.value }))}
-                        >
-                          <option value="">未分组</option>
-                          {groupsOf(curList).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                        </select>
+                          onChange={(v) => setGroupSel((p) => ({ ...p, [w.worldId]: v }))}
+                          options={[{ value: '', label: '未分组' }, ...groupsOf(curList).map((g) => ({ value: g.id, label: g.name }))]}
+                          ariaLabel="收藏到子分组"
+                        />
                       )}
                       <button
                         className="btn primary sm"
@@ -406,6 +407,12 @@ export default function SearchModal({
                   showToast('链接已复制');
                 } catch { showToast('复制失败', 'error'); }
               }}><Icon name="copy" size={13} /> 复制</button>
+              <button className="btn sm" title="用 vrchat:// 协议直接进这个世界"
+                onClick={async () => {
+                  const r = await openInVrchat(detail.worldId);
+                  if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
+                  else showToast(`唤起失败：${r.error}`, 'error');
+                }}><Icon name="play" size={13} /> 在 VRChat 中打开</button>
               <a className="btn sm" href={detail.worldUrl} target="_blank" rel="noreferrer"
                  onClick={(e) => {
                    if (window.electronAPI?.openExternal) {
@@ -429,24 +436,23 @@ export default function SearchModal({
             <div className="sd-target">
               <label>收藏到</label>
               <div className="sd-target-row">
-                <select
+                <Select
                   value={detailList}
-                  onChange={(e) => {
-                    setDetailList(e.target.value);
+                  onChange={(v) => {
+                    setDetailList(v);
                     setDetailGroup(''); // 切列表后原分组可能不适用
                   }}
-                >
-                  {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
+                  options={lists.map((l) => ({ value: l.id, label: l.name }))}
+                  ariaLabel="收藏到列表"
+                />
                 {groupsOf(detailList).length > 0 && (
-                  <select
-                    className="group-select"
+                  <Select
+                    className="sel-group"
                     value={detailGroup}
-                    onChange={(e) => setDetailGroup(e.target.value)}
-                  >
-                    <option value="">未分组</option>
-                    {groupsOf(detailList).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
+                    onChange={setDetailGroup}
+                    options={[{ value: '', label: '未分组' }, ...groupsOf(detailList).map((g) => ({ value: g.id, label: g.name }))]}
+                    ariaLabel="收藏到子分组"
+                  />
                 )}
               </div>
             </div>

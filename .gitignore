@@ -10,4 +10,8 @@ data/*.bak-*
 release/
 
 data-e2e-*/
+data-e2e/
+data-real/
+data-shots/
+data-probe*/
 logs/
