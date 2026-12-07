@@ -22,25 +22,28 @@ function check(name, cond, extra = '') {
   const vl = require(path.join(root, 'electron/vrchat-launch.cjs'));
 
   const WID = 'wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd';
+  const INST = '12345~region(us)';
 
   console.log('=== URL 拼装 ===');
-  const u1 = wl.vrchatLaunchUrl(WID);
-  check('默认带 attach=1', u1.includes('attach=1'), u1);
-  check('id 参数正确', u1.includes(`id=${WID}`));
+  // 实测结论：id 必须是 `<worldId>:<instanceId>`，只给 worldId 时 VRChat 会抛
+  // IndexOutOfRange、界面毫无反应。所以没有 instanceId 时不再返回半成品 URL。
+  check('无 instanceId 时返回 null（避免发出无效 URL）', wl.vrchatLaunchUrl(WID) === null);
+
+  const u1 = wl.vrchatLaunchUrl(WID, { instanceId: INST });
+  check('带实例时附带 attach=1', u1.includes('attach=1'), u1);
   check('ref 默认 listofworld', u1.includes('ref=listofworld'));
 
-  const u2 = wl.vrchatLaunchUrl(WID, { instanceId: '12345~region(us)' });
-  // URLSearchParams 会编码 : ~ ( )，解码后应还原成 worldId:instanceId
-  const decodedId = decodeURIComponent(u2.match(/id=([^&]+)/)[1]);
-  check('location 支持 instanceId', decodedId === `${WID}:12345~region(us)`, decodedId);
+  // 关键回归：冒号必须原样，不能被编码成 %3A（编码后 VRChat 同样切不出实例）
+  check('id 里的冒号保持原样', u1.includes(`id=${WID}:${INST}`), u1);
+  check('id 里没有 %3A', !u1.includes('%3A'));
 
-  const u3 = wl.vrchatLaunchUrl(WID, { shortName: 'abc123' });
+  const u3 = wl.vrchatLaunchUrl(WID, { instanceId: INST, shortName: 'abc123' });
   check('shortName 参数', u3.includes('shortName=abc123'));
 
-  const u4 = wl.vrchatLaunchUrl(WID, { attach: false });
+  const u4 = wl.vrchatLaunchUrl(WID, { instanceId: INST, attach: false });
   check('可关闭 attach', !u4.includes('attach=1'), u4);
 
-  check('非法 ID 返回 null', wl.vrchatLaunchUrl('nonsense') === null);
+  check('非法 ID 返回 null', wl.vrchatLaunchUrl('nonsense', { instanceId: INST }) === null);
 
   console.log('\n=== withAttach 幂等 ===');
   check('已带 attach 不重复添加', vl.withAttach(u1) === u1);
@@ -77,13 +80,20 @@ function check(name, cond, extra = '') {
   check('带回管道原因', !!r3.pipeReason, r3.pipeReason);
   check('带回 launcher 原因', !!r3.launcherReason, r3.launcherReason);
 
-  console.log('\n=== 真实管道探测（本机没装 VRChat，应快速失败且不抛异常）===');
+  console.log('\n=== 真实管道探测（本机没装 VRChat 时应快速失败且不抛异常）===');
+  // 注意：这条只有在「本机没运行 VRChat」时才断言 false；
+  // 开发机上游戏开着时管道是通的，此时只要求「不抛异常、快速返回」。
+  const probeUrl = wl.vrchatLaunchUrl(WID, { instanceId: INST });
   const t0 = Date.now();
-  const real = await vl.sendViaPipe(u1, 1200);
+  const real = await vl.sendViaPipe(probeUrl, 1200);
   const elapsed = Date.now() - t0;
   check('管道探测不抛异常', typeof real.ok === 'boolean', JSON.stringify(real));
   check('管道探测在超时内返回', elapsed < 3000, `${elapsed}ms`);
-  check('本机无游戏时返回 false', real.ok === false, real.reason);
+  if (real.ok) {
+    console.log('[INFO] 本机 VRChat 正在运行，管道连通（跳过「无游戏返回 false」断言）');
+  } else {
+    check('本机无游戏时返回 false', real.ok === false, real.reason);
+  }
 
   console.log(`\n=== 结果: ${pass} 通过 / ${fail} 失败 ===`);
   process.exit(fail === 0 ? 0 : 1);

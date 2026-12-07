@@ -55,37 +55,69 @@ export function worldUrl(worldId) {
 }
 
 // 「在 VRChat 里打开」用的自定义协议链接。
-// 官方/VRCX 的做法（源码比对）：launch URL 必须带 attach=1，launch.exe 才会把请求
-// 转发给「已经在运行」的客户端；不带 attach 时 launch.exe 会冷启动一个新的游戏窗口。
+// ---------------------------------------------------------------------------
+// 实测结论（2026-12-07，用 VRChat 客户端日志 + 游戏内截图双向确认）：
+//   vrchat://launch 的 id 必须是 `<worldId>:<instanceId>`。
+//   · id=wrld_xxx              → VRChat 抛 IndexOutOfRangeException，界面完全不动
+//                                （这就是「跟 VRChat 进程没有任何联动」的真因）
+//   · id=wrld_xxx:             → 同样不动
+//   · id=wrld_xxx:99999        → 正常跳到游戏内该世界的详情页
+//   · id=wrld_xxx:12345~region(us) → 同上
+//   所以 location 一定要带 instance 部分；实例从后端 /api/vrchat/launch-url 拿
+//   （优先真实在线实例，没有就合成一个合法的公共实例号）。
 //
-// location 的完整格式是 `<worldId>:<instanceId>`（如 wrld_xxx:12345~region(us)），
-// 只传 worldId 会让游戏进入该世界的默认公共实例，而不是指定实例。
+// 浏览器版同样走这个后端接口，所以两条路的行为一致。
 export function vrchatLaunchUrl(worldId, { ref = 'listofworld', shortName = '', instanceId = '', attach = true } = {}) {
   const id = parseWorldId(worldId);
   if (!id) return null;
-  const location = instanceId ? `${id}:${instanceId}` : id;
-  const q = new URLSearchParams();
-  if (ref) q.set('ref', ref);
-  q.set('id', location);
-  if (shortName) q.set('shortName', shortName);
-  if (attach) q.set('attach', '1');
-  return `vrchat://launch?${q.toString()}`;
+  // 没有 instanceId 时不拼 location——这种 URL 客户端会直接报错，不如让调用方走后端解析
+  if (!instanceId) return null;
+  const location = `${id}:${instanceId}`;
+  // 不能用 URLSearchParams：它会把 `:` 编码成 %3A、`~` 编码成 %7E，
+  // VRChat 收到后切不出 worldId/instanceId，表现和没传实例一样（界面不动）。
+  // 这里手动拼，只转义真正会破坏 query 的字符。
+  const enc = (v) => String(v).replace(/[&?#+%\s]/g, (c) => encodeURIComponent(c));
+  const parts = [];
+  if (ref) parts.push(`ref=${enc(ref)}`);
+  parts.push(`id=${enc(location)}`);
+  if (shortName) parts.push(`shortName=${enc(shortName)}`);
+  if (attach) parts.push('attach=1');
+  return `vrchat://launch?${parts.join('&')}`;
 }
 
 // 真正把游戏拉起来。
-// Electron：交给主进程（优先命名管道投递给已运行客户端，失败回退 launch.exe + attach=1）
-// 浏览器：用 location.href 触发协议，系统会弹出「是否打开 VRChat」
-export async function openInVrchat(worldId, opts = {}) {
-  const url = vrchatLaunchUrl(worldId, opts);
-  if (!url) return { ok: false, error: '世界 ID 无效' };
+// 先向后端要一个合法的 launchUrl（带 instance），再交给主进程投递。
+export async function openInVrchat(worldId) {
+  const id = parseWorldId(worldId);
+  if (!id) return { ok: false, error: '世界 ID 无效' };
+
+  // 1) 后端解析出可用实例并拼好 launchUrl
+  let launchUrl = null;
+  let source = null;
+  try {
+    const res = await fetch('/api/vrchat/launch-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ worldId: id })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: data.error || `解析实例失败 (${res.status})` };
+    launchUrl = data.launchUrl;
+    source = data.source;
+  } catch (e) {
+    return { ok: false, error: `解析实例失败：${e.message}` };
+  }
+  if (!launchUrl) return { ok: false, error: '没有拿到可用的启动链接' };
+
+  // 2) 投递：Electron 走主进程（管道 → launch.exe → 系统协议），浏览器走系统协议
   if (window.electronAPI?.launchVrchat) {
-    const r = await window.electronAPI.launchVrchat(url);
+    const r = await window.electronAPI.launchVrchat(launchUrl);
     if (r?.ok === false) return { ok: false, error: r.error || '启动失败' };
-    return { ok: true, url, via: r.via, degraded: !!r.degraded, detail: r.detail };
+    return { ok: true, url: launchUrl, via: r.via, source, degraded: !!r.degraded, detail: r.detail };
   }
   try {
-    window.location.href = url;
-    return { ok: true, url, browser: true };
+    window.location.href = launchUrl;
+    return { ok: true, url: launchUrl, source, browser: true };
   } catch (e) {
     return { ok: false, error: String(e) };
   }

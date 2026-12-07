@@ -274,3 +274,55 @@ export async function worldDetail(worldId) {
   if (!res.ok) throw new Error(`获取世界详情失败 (HTTP ${res.status})`);
   return res.json();
 }
+
+// 解析「在 VRChat 中打开」要用的 location。
+//
+// 背景（实测结论，2026-12-07）：
+//   vrchat://launch 的 id 参数必须是 `<worldId>:<instanceId>`，
+//   只给 worldId 时 VRChat 的 ApiWorldInstance.Init 会抛 IndexOutOfRangeException，
+//   连世界页都不会打开——表现就是「跟 VRChat 进程完全没联动」。
+//   给了 instanceId（哪怕是个新号）才会正常跳到游戏内的世界详情页。
+//
+// 实例从哪来：
+//   1. 优先用该世界当前真实在线的公共实例（在线人数最多的那个），
+//      这样游戏里看到的是真实房间、点「加入」就能进；
+//   2. 没有在线实例（或未登录查不到）时，合成一个合法的公共实例号
+//      （公共世界任意实例号都有效，有人加入时 VRChat 会就地创建）。
+const REGION_POOL = ['us', 'use', 'eu', 'jp'];
+
+function syntheticInstanceId() {
+  const num = Math.floor(10000 + Math.random() * 90000);
+  const region = REGION_POOL[Math.floor(Math.random() * REGION_POOL.length)];
+  return `${num}~region(${region})`;
+}
+
+/**
+ * 给一个 worldId 找出可用的 launch location。
+ * @returns {Promise<{location: string, instanceId: string, source: 'live'|'synthetic'}>}
+ */
+export async function resolveLaunchLocation(worldId) {
+  const fallback = () => {
+    const instanceId = syntheticInstanceId();
+    return { location: `${worldId}:${instanceId}`, instanceId, source: 'synthetic' };
+  };
+
+  const creds = getCreds();
+  if (!creds?.authCookie) return fallback();
+
+  try {
+    const res = await apiFetch(`/worlds/${worldId}`);
+    if (!res.ok) return fallback();
+    const body = await res.json();
+    const list = Array.isArray(body?.instances) ? body.instances : [];
+    // 元素形如 ["47997~region(jp)", 6, {ja:1}]
+    const rooms = list
+      .filter((it) => Array.isArray(it) && typeof it[0] === 'string' && it[0])
+      .map((it) => ({ instanceId: it[0], occupants: Number(it[1]) || 0 }))
+      .sort((a, b) => b.occupants - a.occupants);
+    if (!rooms.length) return fallback();
+    const best = rooms[0];
+    return { location: `${worldId}:${best.instanceId}`, instanceId: best.instanceId, source: 'live' };
+  } catch {
+    return fallback();
+  }
+}

@@ -251,6 +251,37 @@ app.post('/api/worlds/import-bulk', async (req, res) => {
   res.json({ total: ids.length, ...results });
 });
 
+// 「在 VRChat 中打开」：给出可直接投递给客户端的 launch URL。
+//
+// 关键（实测结论，2026-12-07）：vrchat://launch 的 id 必须是
+// `<worldId>:<instanceId>`。只传 worldId 时 VRChat 内部会抛
+// IndexOutOfRangeException，游戏界面毫无反应——这正是「跟 VRChat 进程没有联动」的真因。
+// 所以这里统一由后端算出可用实例（优先真实在线实例，否则合成一个合法的公共实例号）。
+app.post('/api/vrchat/launch-url', async (req, res) => {
+  const body = req.body || {};
+  // 两种入参都支持：库里条目的 id（w_xxx）或直接的 worldId（wrld_xxx）
+  const worldId = parseWorldId(body.worldId || '')
+    || parseWorldId(store.get().worlds.find((w) => w.id === body.id)?.worldId || '');
+  if (!worldId) return res.status(400).json({ error: '世界 ID 无效' });
+
+  try {
+    const r = await vrchat.resolveLaunchLocation(worldId);
+    // 注意：location 里的冒号必须保持原样。用 encodeURIComponent 会把 `:` 编成 `%3A`，
+    // VRChat 收到 wrld_xxx%3A12345 后切不出 instance，表现和「只传 worldId」一样（界面不动）。
+    // 这里只对确实需要转义的字符做编码，冒号和 ~ ( ) 都保留。
+    const safeLocation = r.location.replace(/[&?#+%\s]/g, encodeURIComponent);
+    res.json({
+      worldId,
+      location: r.location,
+      instanceId: r.instanceId,
+      source: r.source, // live=真实在线实例 / synthetic=合成的公共实例
+      launchUrl: `vrchat://launch?ref=listofworld&id=${safeLocation}&attach=1`
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
 app.get('/api/vrchat/favorites', async (req, res) => {
   try {
     res.json(await vrchat.listFavorites());
