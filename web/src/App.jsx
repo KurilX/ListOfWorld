@@ -15,6 +15,7 @@ import { thumbUrl } from './image-utils.js';
 import { logAction } from './ui-logger.js';
 import { writeClipboardText } from './clipboard.js';
 import { isClipboardWorldLink, parseWorldId, openInVrchat, worldUrl } from './world-link.js';
+import { launchToast } from './launch-toast.js';
 
 const SORTS = [
   { key: 'createdAt-desc', label: '最新添加', cmp: (a, b) => b.createdAt.localeCompare(a.createdAt) },
@@ -642,10 +643,10 @@ export default function App() {
                       <span className="badge">{listName(w.listId)}</span>
                       <span className="spacer" />
                       <div className="card-actions">
-                        <button className="icon-btn" title="在 VRChat 里打开（vrchat:// 协议）" onClick={async () => {
+                        <button className="icon-btn" title="在 VRChat 里打开（投递给运行中的客户端）" onClick={async () => {
                           const r = await openInVrchat(w.worldId);
-                          if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
-                          else showToast(`唤起失败：${r.error}`, 'error');
+                          const t = launchToast(r);
+                          showToast(t.msg, t.type);
                         }}><Icon name="play" size={14} /></button>
                         <button className="icon-btn" title="复制世界名" onClick={async () => {
                           await copyToClipboard(w.name);

@@ -548,6 +548,8 @@ body {
   animation: toast-in var(--dur-long) var(--ease-spring) both;
 }
 .toast.error { border-color: color-mix(in oklch, var(--coral) 55%, transparent); color: color-mix(in oklch, var(--coral) 85%, white); }
+/* 降级提示：能进世界但不是最优路径（例如 VRChat 没开、走了系统协议） */
+.toast.warn { border-color: color-mix(in oklch, var(--amber) 55%, transparent); color: color-mix(in oklch, var(--amber) 85%, white); }
 @keyframes toast-in {
   from { opacity: 0; transform: translate(-50%, 12px); }
   to { opacity: 1; transform: translate(-50%, 0); }

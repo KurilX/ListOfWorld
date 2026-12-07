@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { openInVrchat } from './world-link.js';
+import { launchToast } from './launch-toast.js';
 
 // 官方 tags 清洗：author_tag_xxx → xxx；过滤 admin_*/system_* 内部标签
 function cleanTags(rawTags) {
@@ -114,8 +115,8 @@ export default function DetailModal({ world, listName, onEdit, onClose, showToas
               title="用 vrchat:// 协议启动游戏并进入这个世界"
               onClick={async () => {
                 const r = await openInVrchat(world.worldId || world.url);
-                if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
-                else showToast(`唤起失败：${r.error}`, 'error');
+                const t = launchToast(r);
+                showToast(t.msg, t.type);
               }}
             ><Icon name="play" size={13} /> 在 VRChat 中打开</button>
             <a

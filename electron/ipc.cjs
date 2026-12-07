@@ -1,6 +1,7 @@
 // 主进程 IPC 处理：剪贴板 / 外部链接
 // 抽成独立模块，供 main.cjs 与 E2E 脚本共用，避免两处重复实现
 const { ipcMain, clipboard, shell } = require('electron');
+const { openInRunningVrchat, withAttach } = require('./vrchat-launch.cjs');
 
 // 注意：Electron 45 的 clipboard.writeText/readText 返回 Promise（新版改成异步了）。
 // 不 await 会导致写入未落盘、读取拿到 "[object Promise]"。
@@ -51,15 +52,26 @@ function registerIpcHandlers() {
     }
   });
 
-  // 「在 VRChat 里打开世界」：先试自定义协议；失败时返回错误让前端给出可操作提示
+  // 「在 VRChat 里打开世界」：
+  // 优先走命名管道投递给已运行的客户端（不冷启动），失败回退 launch.exe + attach=1，
+  // 两者都失败才退回系统协议（可能冷启动新窗口），并把失败原因带回前端。
   ipcMain.handle('app:launch-vrchat', async (_e, launchUrl) => {
     try {
       const raw = String(launchUrl);
       if (!/^vrchat:\/\/launch\?/i.test(raw)) {
         return { ok: false, error: '不是有效的 VRChat 启动链接' };
       }
-      await shell.openExternal(raw);
-      return { ok: true };
+      const r = await openInRunningVrchat(raw);
+      if (r.ok) return { ok: true, via: r.via, launcher: r.launcher };
+
+      // 兜底：交给系统协议（可能开新窗口，但至少能进世界）
+      await shell.openExternal(withAttach(raw));
+      return {
+        ok: true,
+        via: 'shell',
+        degraded: true,
+        detail: `管道: ${r.pipeReason || '?'} / launch.exe: ${r.launcherReason || '?'}`
+      };
     } catch (err) {
       return { ok: false, error: String(err) };
     }

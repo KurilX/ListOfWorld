@@ -4,6 +4,7 @@ import Icon from './Icon.jsx';
 import Select from './Select.jsx';
 import { thumbUrl } from './image-utils.js';
 import { openInVrchat } from './world-link.js';
+import { launchToast } from './launch-toast.js';
 
 const SORTS = [
   { key: 'relevance', label: '相关度' },
@@ -410,8 +411,8 @@ export default function SearchModal({
               <button className="btn sm" title="用 vrchat:// 协议直接进这个世界"
                 onClick={async () => {
                   const r = await openInVrchat(detail.worldId);
-                  if (r.ok) showToast(r.browser ? '正在唤起 VRChat…' : '已唤起 VRChat');
-                  else showToast(`唤起失败：${r.error}`, 'error');
+                  const t = launchToast(r);
+                  showToast(t.msg, t.type);
                 }}><Icon name="play" size={13} /> 在 VRChat 中打开</button>
               <a className="btn sm" href={detail.worldUrl} target="_blank" rel="noreferrer"
                  onClick={(e) => {

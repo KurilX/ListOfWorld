@@ -55,30 +55,33 @@ export function worldUrl(worldId) {
 }
 
 // 「在 VRChat 里打开」用的自定义协议链接。
-// 原理：VRChat 安装时注册了 vrchat:// 协议（注册表 HKLM\Software\Classes\vrchat，
-// 指向 launch.exe "%1"），官网详情页的「Open in VRChat」就是让浏览器打开一个
-// vrchat://launch?ref=...&id=wrld_xxx 链接，由系统交给 launch.exe 处理，
-// launch.exe 再把游戏拉起来并直接进这个世界的公共实例。
-// 我们这边生成同构链接，于是「世界列表 / 详情」里也能一键跳进游戏。
-export function vrchatLaunchUrl(worldId, { ref = 'listofworld', shortName = '' } = {}) {
+// 官方/VRCX 的做法（源码比对）：launch URL 必须带 attach=1，launch.exe 才会把请求
+// 转发给「已经在运行」的客户端；不带 attach 时 launch.exe 会冷启动一个新的游戏窗口。
+//
+// location 的完整格式是 `<worldId>:<instanceId>`（如 wrld_xxx:12345~region(us)），
+// 只传 worldId 会让游戏进入该世界的默认公共实例，而不是指定实例。
+export function vrchatLaunchUrl(worldId, { ref = 'listofworld', shortName = '', instanceId = '', attach = true } = {}) {
   const id = parseWorldId(worldId);
   if (!id) return null;
+  const location = instanceId ? `${id}:${instanceId}` : id;
   const q = new URLSearchParams();
   if (ref) q.set('ref', ref);
-  q.set('id', id);
+  q.set('id', location);
   if (shortName) q.set('shortName', shortName);
+  if (attach) q.set('attach', '1');
   return `vrchat://launch?${q.toString()}`;
 }
 
 // 真正把游戏拉起来。
-// Electron：交给主进程 shell.openExternal（浏览器里打开自定义协议会被拦截）
+// Electron：交给主进程（优先命名管道投递给已运行客户端，失败回退 launch.exe + attach=1）
 // 浏览器：用 location.href 触发协议，系统会弹出「是否打开 VRChat」
-export async function openInVrchat(worldId) {
-  const url = vrchatLaunchUrl(worldId);
+export async function openInVrchat(worldId, opts = {}) {
+  const url = vrchatLaunchUrl(worldId, opts);
   if (!url) return { ok: false, error: '世界 ID 无效' };
   if (window.electronAPI?.launchVrchat) {
     const r = await window.electronAPI.launchVrchat(url);
-    return r?.ok === false ? { ok: false, error: r.error || '启动失败' } : { ok: true, url };
+    if (r?.ok === false) return { ok: false, error: r.error || '启动失败' };
+    return { ok: true, url, via: r.via, degraded: !!r.degraded, detail: r.detail };
   }
   try {
     window.location.href = url;

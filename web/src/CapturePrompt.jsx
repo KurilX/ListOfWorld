@@ -3,7 +3,8 @@ import { api } from './api.js';
 import Icon from './Icon.jsx';
 import Select from './Select.jsx';
 import { thumbUrl } from './image-utils.js';
-import { worldUrl, vrchatLaunchUrl } from './world-link.js';
+import { worldUrl, openInVrchat } from './world-link.js';
+import { launchToast } from './launch-toast.js';
 import { writeClipboardText } from './clipboard.js';
 
 // 捕获询问弹窗
@@ -138,12 +139,11 @@ export default function CapturePrompt({ items, lists, defaultListId, defaultGrou
                   type="button"
                   className="icon-btn"
                   title="在 VRChat 里打开"
-                  onClick={(e) => {
+                  onClick={async (e) => {
                     e.preventDefault();
-                    const url = vrchatLaunchUrl(r.worldId);
-                    if (!url) return showToast('世界 ID 无效', 'error');
-                    if (window.electronAPI?.launchVrchat) window.electronAPI.launchVrchat(url);
-                    else showToast('仅桌面版支持直接启动 VRChat', 'error');
+                    const res = await openInVrchat(r.worldId);
+                    const t = launchToast(res);
+                    showToast(t.msg, t.type);
                   }}
                 ><Icon name="play" size={13} /></button>
                 <button
