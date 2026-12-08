@@ -26,7 +26,9 @@
     "tauri:dev": "cargo tauri dev",
     "tauri:build": "npm run build && cargo tauri build",
     "tauri:check-env": "node scripts/check-tauri-env.mjs",
-    "test:launch": "node scripts/test-launch.cjs"
+    "test:launch": "node scripts/test-launch.cjs",
+    "check:installed": "node scripts/check-installed.cjs",
+    "test:browser-capture": "node scripts/test-browser-capture.cjs"
   },
   "dependencies": {
     "compression": "^1.8.2",
