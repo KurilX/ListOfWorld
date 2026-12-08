@@ -45,11 +45,15 @@ function pickWorldId(text) {
   return m ? m[0] : null;
 }
 
-// 从浏览器地址里判断是不是「VRChat 世界详情页」
-// 官网在世界页的地址形如：
-//   https://vrchat.com/home/world/wrld_xxx
-//   https://vrchat.com/world/wrld_xxx
-// 兼容历史/短链：vrch.at/wrld_xxx
+// 从浏览器地址里判断是不是「VRChat 世界页」，取出 worldId。
+//
+// 官网有两条不同的路径，实测都会遇到（2026-12-08 用 Chrome 历史核对）：
+//   1. 世界详情页：/home/world/wrld_xxx、/home/world/wrld_xxx/info、/world/wrld_xxx
+//   2. 启动实例页：/home/launch?worldId=wrld_xxx[&instanceId=...]
+//      —— 在 VRChat 里点「在浏览器中打开」/官网的 Launch 按钮，落的是这条。
+//      它的 worldId 在 query 里，只看 pathname 会永远取不到，这正是
+//      「游戏里打开到网页但捕获不到」的直接原因。
+// 兼容短链：vrch.at/wrld_xxx
 function worldIdFromBrowserUrl(url) {
   if (!url) return null;
   let u = String(url).trim();
@@ -61,11 +65,29 @@ function worldIdFromBrowserUrl(url) {
   const host = parsed.hostname.toLowerCase();
   const isVrcSite = host === 'vrchat.com' || host.endsWith('.vrchat.com') || host === 'vrch.at';
   if (!isVrcSite) return null;
+
   const p = parsed.pathname;
-  // /home/world/<id> 或 /world/<id>
-  const m = p.match(/^\/home\/world\/((?:wrld|world)_[\w-]+)/i) || p.match(/^\/world\/((?:wrld|world)_[\w-]+)/i);
+
+  // 1) 详情页：/home/world/<id> 或 /world/<id>（后面可能跟 /info 之类）
+  const m = p.match(/^\/home\/world\/((?:wrld|world)_[\w-]+)/i)
+    || p.match(/^\/world\/((?:wrld|world)_[\w-]+)/i);
   if (m) return m[1];
-  // vrch.at/<id>
+
+  // 2) 启动实例页：/home/launch?worldId=<id>
+  //    也有 hash 形态（/home/launch#?worldId=...），一并兜住。
+  if (/^\/home\/launch\/?$/i.test(p)) {
+    const qs = parsed.search || (parsed.hash.includes('?') ? parsed.hash.slice(parsed.hash.indexOf('?') + 1) : '');
+    if (qs) {
+      const q = new URLSearchParams(qs.startsWith('?') ? qs.slice(1) : qs);
+      const wid = q.get('worldId') || q.get('id');
+      if (wid) {
+        const hit = String(wid).match(/(?:wrld|world)_[\w-]+/i);
+        if (hit) return hit[0];
+      }
+    }
+  }
+
+  // 3) vrch.at/<id>
   if (host === 'vrch.at') {
     const m2 = p.match(/^\/((?:wrld|world)_[\w-]+)/i);
     if (m2) return m2[1];
@@ -96,8 +118,11 @@ class CaptureManager {
     this.log = log || (() => {});
     this.clipTimer = null;
     this.worker = null;
+    this.workerReady = false;
     this.lastClipText = '';
     this.stopped = true;
+    // 浏览器通道去重：同一个 worldId 只提示一次（换了世界/重开 App 才会再提示）
+    this.seenBrowserIds = new Set();
   }
 
   start() {
@@ -175,6 +200,7 @@ class CaptureManager {
       return;
     }
     this.worker = child;
+    this.workerReady = false;
     let buf = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
@@ -182,12 +208,30 @@ class CaptureManager {
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() || '';
       for (const line of lines) {
-        if (!line.startsWith('URL|')) continue;
+        const text = line.trim();
+        if (!text) continue;
+        if (text.startsWith('READY')) { this.workerReady = true; continue; }
+        if (text.startsWith('WARM')) {
+          // 预热结束：之前已经开着的页面只记录不提示，避免一启动就弹窗。
+          this.log('browser watch warmed');
+          continue;
+        }
+        if (text.startsWith('ERR|')) { this.log('uia worker: ' + text.slice(4)); continue; }
+        if (!text.startsWith('URL|')) continue;
+
         const s = this.getSettings();
         if (!s || s.enabled === false || s.browser === false) continue;
-        const worldId = worldIdFromBrowserUrl(line.slice(4));
+        const rawUrl = text.slice(4).trim();
+        const worldId = worldIdFromBrowserUrl(rawUrl);
         if (!worldId) continue;
-        this.emit({ source: 'browser', worldId, raw: line.slice(4).trim() });
+
+        // 同一世界在多个标签/窗口里反复出现时只提示一次，
+        // 否则用户每刷一次 VRChat 页面就会再弹一次询问。
+        const dedupeKey = `${worldId}`;
+        if (this.seenBrowserIds.has(dedupeKey)) continue;
+        this.seenBrowserIds.add(dedupeKey);
+
+        this.emit({ source: 'browser', worldId, raw: rawUrl.slice(0, 300) });
       }
     });
     child.stderr.on('data', () => { /* PowerShell 的噪音忽略 */ });
