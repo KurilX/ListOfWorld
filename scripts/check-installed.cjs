@@ -50,6 +50,7 @@ const must = [
   'electron/ipc.cjs',
   'electron/capture.cjs',
   'electron/vrchat-launch.cjs',
+  'electron/steamvr.cjs',
   'electron/uia-url-worker.ps1',
   'server/index.js',
   'server/vrchat.js'

@@ -1,7 +1,8 @@
 // 主进程 IPC 处理：剪贴板 / 外部链接
 // 抽成独立模块，供 main.cjs 与 E2E 脚本共用，避免两处重复实现
-const { ipcMain, clipboard, shell } = require('electron');
+const { app, ipcMain, clipboard, shell } = require('electron');
 const { openInRunningVrchat, withAttach } = require('./vrchat-launch.cjs');
+const { getSteamVrStatus, setSteamVrAutoLaunch } = require('./steamvr.cjs');
 
 // 注意：Electron 45 的 clipboard.writeText/readText 返回 Promise（新版改成异步了）。
 // 不 await 会导致写入未落盘、读取拿到 "[object Promise]"。
@@ -99,6 +100,26 @@ function registerIpcHandlers() {
       const all = fs.readFileSync(info.file, 'utf8').trim().split('\n');
       const n = Math.min(Math.max(Number(lines) || 200, 1), 2000);
       return { ok: true, file: info.file, dir: info.dir, total: all.length, lines: all.slice(-n) };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  // SteamVR 联动状态与「随 SteamVR 自启」注册
+  ipcMain.handle('app:steamvr-status', async () => {
+    try {
+      return { ok: true, ...getSteamVrStatus(), isPackaged: app.isPackaged };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('app:steamvr-autolaunch', async (_e, enabled) => {
+    try {
+      if (enabled && !app.isPackaged) {
+        return { ok: false, error: '开发模式（electron:dev）无法注册打包路径，请在安装版中使用' };
+      }
+      return setSteamVrAutoLaunch(Boolean(enabled), { exePath: app.getPath('exe') });
     } catch (err) {
       return { ok: false, error: String(err) };
     }

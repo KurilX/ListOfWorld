@@ -18,12 +18,21 @@ export const DEFAULT_CAPTURE_SETTINGS = {
   groupId: null       // followView=false 时使用的固定子分组
 };
 
+// SteamVR 联动设置默认值：当由 SteamVR 拉起（--close-with-steamvr）时，退出 SteamVR 自动关闭本程序
+export const DEFAULT_STEAMVR_SETTINGS = {
+  closeWithSteamVR: true
+};
+
 const DEFAULT_DB = {
   lists: [
     { id: 'l_default', name: '默认收藏', createdAt: new Date().toISOString(), groups: [] }
   ],
   worlds: [],
-  settings: { vrchat: null, capture: { ...DEFAULT_CAPTURE_SETTINGS } }
+  settings: {
+    vrchat: null,
+    capture: { ...DEFAULT_CAPTURE_SETTINGS },
+    steamvr: { ...DEFAULT_STEAMVR_SETTINGS }
+  }
 };
 
 let db = null;
@@ -47,6 +56,12 @@ export function load() {
       }
       for (const [k, v] of Object.entries(DEFAULT_CAPTURE_SETTINGS)) {
         if (db.settings.capture[k] === undefined) db.settings.capture[k] = v;
+      }
+      if (!db.settings.steamvr || typeof db.settings.steamvr !== 'object') {
+        db.settings.steamvr = {};
+      }
+      for (const [k, v] of Object.entries(DEFAULT_STEAMVR_SETTINGS)) {
+        if (db.settings.steamvr[k] === undefined) db.settings.steamvr[k] = v;
       }
       // 列表补 groups（一级子分组）字段；world 补 groupId
       db.lists.forEach((l) => { if (!Array.isArray(l.groups)) l.groups = []; });

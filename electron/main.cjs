@@ -1,8 +1,9 @@
 // Electron 主进程：启动内嵌 Express 服务并加载窗口
 // 数据目录: app.getPath('userData')/data  （开发模式回落到项目 data/）
-const { app, BrowserWindow, shell, dialog } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { hasCloseWithSteamVrArg, createSteamVrWatcher } = require('./steamvr.cjs');
 
 const isDev = !app.isPackaged;
 
@@ -41,6 +42,28 @@ let serverHandle = null;
 let mainWindow = null;
 let capture = null;
 let captureSettings = { enabled: true, clipboard: true, browser: true, autoImport: false };
+let steamvrWatcher = null;
+let steamvrSettings = { closeWithSteamVR: true };
+let launchedBySteamVr = hasCloseWithSteamVrArg(process.argv);
+
+function syncSteamVrWatcher() {
+  const shouldWatch = launchedBySteamVr && steamvrSettings.closeWithSteamVR !== false;
+  if (shouldWatch) {
+    if (!steamvrWatcher) {
+      steamvrWatcher = createSteamVrWatcher({
+        onExit: () => {
+          console.log('[steamvr] 检测到 SteamVR 已退出，自动关闭世界藏书馆');
+          app.quit();
+        },
+        log: (m) => { try { console.log('[steamvr]', m); } catch { /* ignore */ } }
+      });
+      steamvrWatcher.start();
+    }
+  } else if (steamvrWatcher) {
+    steamvrWatcher.stop();
+    steamvrWatcher = null;
+  }
+}
 
 function createWindow(port) {
   mainWindow = new BrowserWindow({
@@ -67,8 +90,13 @@ function createWindow(port) {
   });
 }
 
-app.on('second-instance', () => {
-  if (mainWindow) {
+app.on('second-instance', (_event, argv) => {
+  const fromSteamVr = hasCloseWithSteamVrArg(argv);
+  if (fromSteamVr) {
+    launchedBySteamVr = true;
+    syncSteamVrWatcher();
+  }
+  if (mainWindow && !fromSteamVr) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   }
@@ -76,9 +104,9 @@ app.on('second-instance', () => {
 
 // ---------- IPC：剪贴板与外部链接（实现见 ipc.cjs，E2E 复用同一份） ----------
 const { registerIpcHandlers } = require('./ipc.cjs');
-registerIpcHandlers();
+if (gotLock) registerIpcHandlers();
 
-app.whenReady().then(async () => {
+if (gotLock) app.whenReady().then(async () => {
   try {
     // Windows 下绝对路径（d:\...）不能直接 import()，必须转 file:// URL
     const { pathToFileURL } = require('node:url');
@@ -104,7 +132,6 @@ app.whenReady().then(async () => {
     // ---------- 捕获器：剪贴板 / 浏览器地址栏 ----------
     // 只负责发现候选并通知渲染进程，导入由用户在前端弹窗里确认。
     const { CaptureManager } = require('./capture.cjs');
-    const { ipcMain } = require('electron');
     capture = new CaptureManager({
       getWindow: () => mainWindow,
       getSettings: () => captureSettings,
@@ -125,6 +152,16 @@ app.whenReady().then(async () => {
       return { ok: true, settings: captureSettings };
     });
 
+    ipcMain.handle('app:steamvr-settings', (_e, settings) => {
+      if (settings && typeof settings === 'object') {
+        steamvrSettings = {
+          closeWithSteamVR: settings.closeWithSteamVR !== false
+        };
+        syncSteamVrWatcher();
+      }
+      return { ok: true, settings: steamvrSettings };
+    });
+
     // 启动时先把库里的设置读出来，避免「用户关了捕获但启动瞬间仍在监听」
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/settings`);
@@ -138,10 +175,17 @@ app.whenReady().then(async () => {
           autoImport: cap.autoImport === true
         };
       }
+      const svr = body?.steamvr;
+      if (svr && typeof svr === 'object') {
+        steamvrSettings = {
+          closeWithSteamVR: svr.closeWithSteamVR !== false
+        };
+      }
     } catch { /* 读不到就按默认值（开启） */ }
 
     capture.start();
     capture.applySettings(captureSettings);
+    syncSteamVrWatcher();
   } catch (err) {
     console.error('启动失败:', err);
     dialog.showErrorBox('世界藏书馆启动失败', String(err?.stack || err));
@@ -149,7 +193,13 @@ app.whenReady().then(async () => {
   }
 });
 
+app.on('before-quit', () => {
+  if (steamvrWatcher) steamvrWatcher.stop();
+  if (capture) capture.stop();
+});
+
 app.on('window-all-closed', async () => {
+  if (steamvrWatcher) steamvrWatcher.stop();
   if (capture) capture.stop();
   if (serverHandle?.close) await serverHandle.close();
   app.quit();

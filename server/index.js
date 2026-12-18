@@ -20,16 +20,21 @@ app.use(requestLogger); // 操作日志：记录每个 API 调用
 store.load();
 
 // ---------- 设置 ----------
-// 目前只有 capture（捕获）一组：剪贴板 / 浏览器地址捕获开关与默认落点。
+// 包含 capture（捕获）与 steamvr（SteamVR 联动）设置。
 // 用 PATCH 做局部合并，避免前端漏传字段把设置冲掉。
 app.get('/api/settings', (req, res) => {
   const db = store.get();
-  res.json({ capture: db.settings.capture, dataDir: process.env.DATA_DIR || null });
+  res.json({
+    capture: db.settings.capture,
+    steamvr: db.settings.steamvr,
+    dataDir: process.env.DATA_DIR || null
+  });
 });
 
 app.patch('/api/settings', (req, res) => {
   const db = store.get();
   const body = req.body || {};
+  let changed = false;
   if (body.capture && typeof body.capture === 'object') {
     const next = { ...db.settings.capture };
     const boolKeys = ['enabled', 'clipboard', 'browser', 'autoImport', 'followView'];
@@ -54,9 +59,18 @@ app.patch('/api/settings', (req, res) => {
       next.groupId = gid;
     }
     db.settings.capture = next;
-    store.save();
+    changed = true;
   }
-  res.json({ capture: db.settings.capture });
+  if (body.steamvr && typeof body.steamvr === 'object') {
+    const nextSteamVr = { ...db.settings.steamvr };
+    if (typeof body.steamvr.closeWithSteamVR === 'boolean') {
+      nextSteamVr.closeWithSteamVR = body.steamvr.closeWithSteamVR;
+    }
+    db.settings.steamvr = nextSteamVr;
+    changed = true;
+  }
+  if (changed) store.save();
+  res.json({ capture: db.settings.capture, steamvr: db.settings.steamvr });
 });
 
 // ---------- lists ----------

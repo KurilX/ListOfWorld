@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // 捕获设置变了：让主进程按新开关启动/停止监听
   applyCaptureSettings: (settings) => ipcRenderer.invoke('app:capture-settings', settings),
+  // SteamVR 联动：读取/切换随 SteamVR 自启、同步随 SteamVR 退出关闭开关
+  getSteamVrStatus: () => ipcRenderer.invoke('app:steamvr-status'),
+  setSteamVrAutoLaunch: (enabled) => ipcRenderer.invoke('app:steamvr-autolaunch', Boolean(enabled)),
+  applySteamVrSettings: (settings) => ipcRenderer.invoke('app:steamvr-settings', settings),
   // 是否是 Electron 环境（前端可据此选择实现）
   isElectron: true
 });

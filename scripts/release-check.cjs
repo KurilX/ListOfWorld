@@ -25,7 +25,10 @@ check('npm run build', run('npm run build'));
 console.log('\n=== 2. launch 单测 ===');
 check('node scripts/test-launch.cjs', run('node scripts/test-launch.cjs'));
 
-console.log('\n=== 3. smoke 回归 ===');
+console.log('\n=== 3. steamvr 单测 ===');
+check('node scripts/test-steamvr.cjs', run('node scripts/test-steamvr.cjs'));
+
+console.log('\n=== 4. smoke 回归 ===');
 check('node scripts/smoke.mjs', run('node scripts/smoke.mjs'));
 
 console.log(`\n=== 发布验证: ${pass} 通过 / ${fail} 失败 ===`);

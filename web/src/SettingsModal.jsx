@@ -14,15 +14,36 @@ export default function SettingsModal({ lists, currentTarget, onClose, onSaved, 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cap, setCap] = useState(null);
-
-  useEffect(() => {
-    api.settings.get()
-      .then((s) => setCap(s.capture))
-      .catch((e) => { showToast(e.message, 'error'); setCap(null); })
-      .finally(() => setLoading(false));
-  }, [showToast]);
+  const [steamvr, setSteamvr] = useState({ closeWithSteamVR: true });
+  const [svrStatus, setSvrStatus] = useState(null);
+  const [autoLaunch, setAutoLaunch] = useState(false);
+  const [initialAutoLaunch, setInitialAutoLaunch] = useState(false);
 
   const isElectron = !!window.electronAPI?.isElectron;
+
+  useEffect(() => {
+    const tasks = [
+      api.settings.get().then((s) => {
+        setCap(s.capture);
+        setSteamvr(s.steamvr || { closeWithSteamVR: true });
+      })
+    ];
+    if (isElectron && window.electronAPI?.getSteamVrStatus) {
+      tasks.push(
+        window.electronAPI.getSteamVrStatus()
+          .then((st) => {
+            setSvrStatus(st);
+            const al = Boolean(st?.autoLaunch);
+            setAutoLaunch(al);
+            setInitialAutoLaunch(al);
+          })
+          .catch(() => {})
+      );
+    }
+    Promise.all(tasks)
+      .catch((e) => { showToast(e.message, 'error'); setCap(null); })
+      .finally(() => setLoading(false));
+  }, [showToast, isElectron]);
 
   function patch(p) {
     setCap((prev) => ({ ...prev, ...p }));
@@ -31,11 +52,24 @@ export default function SettingsModal({ lists, currentTarget, onClose, onSaved, 
   async function save() {
     setSaving(true);
     try {
-      const r = await api.settings.update({ capture: cap });
+      const r = await api.settings.update({ capture: cap, steamvr });
       setCap(r.capture);
-      // 把设置同步给主进程：它据此启动/停止剪贴板与浏览器监听
+      if (r.steamvr) setSteamvr(r.steamvr);
+      // 把设置同步给主进程：它据此启动/停止剪贴板与浏览器监听，以及 SteamVR 退出监听
       if (window.electronAPI?.applyCaptureSettings) {
         await window.electronAPI.applyCaptureSettings(r.capture).catch(() => {});
+      }
+      if (window.electronAPI?.applySteamVrSettings && r.steamvr) {
+        await window.electronAPI.applySteamVrSettings(r.steamvr).catch(() => {});
+      }
+      if (isElectron && window.electronAPI?.setSteamVrAutoLaunch && autoLaunch !== initialAutoLaunch) {
+        const res = await window.electronAPI.setSteamVrAutoLaunch(autoLaunch);
+        if (!res?.ok) {
+          showToast(res?.error || '更新 SteamVR 自启配置失败', 'error');
+          setSaving(false);
+          return;
+        }
+        setInitialAutoLaunch(autoLaunch);
       }
       onSaved?.(r.capture);
       showToast('设置已保存');
@@ -130,6 +164,37 @@ export default function SettingsModal({ lists, currentTarget, onClose, onSaved, 
                   </div>
                 </div>
               )}
+            </section>
+
+            <section className="set-group">
+              <h4><Icon name="play" size={14} /> SteamVR 联动</h4>
+              <p className="hint">
+                像 VRCVideoCacher 一样挂载到 SteamVR 覆盖应用列表：启动 SteamVR 时自动打开，退出 SteamVR 时自动关闭。
+              </p>
+
+              <Row
+                label="随 SteamVR 自动启动"
+                desc="向 SteamVR 注册启动清单，可在 SteamVR 设置 → 启动/关闭 中同步管理。"
+                checked={autoLaunch}
+                disabled={!isElectron || !svrStatus?.installed || svrStatus?.isPackaged === false}
+                onChange={setAutoLaunch}
+                note={
+                  !isElectron
+                    ? '此项仅桌面版可用。'
+                    : !svrStatus?.installed
+                      ? '未检测到本机 SteamVR 配置（请先安装并至少运行一次 SteamVR）。'
+                      : svrStatus?.isPackaged === false
+                        ? '开发模式（electron:dev）禁用注册，请在打包安装版中切换。'
+                        : undefined
+                }
+              />
+              <Row
+                label="退出 SteamVR 时自动关闭"
+                desc="由 SteamVR 拉起（--close-with-steamvr）后，检测到 SteamVR 退出时自动退出本程序。"
+                checked={steamvr.closeWithSteamVR !== false}
+                disabled={!isElectron}
+                onChange={(v) => setSteamvr((prev) => ({ ...prev, closeWithSteamVR: v }))}
+              />
             </section>
 
             {!isElectron && (

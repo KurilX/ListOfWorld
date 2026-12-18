@@ -1,6 +1,6 @@
 {
   "name": "vrchat-world-collection",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "description": "ListOfWorld — VRChat 世界收藏管理站",
@@ -27,6 +27,7 @@
     "tauri:build": "npm run build && cargo tauri build",
     "tauri:check-env": "node scripts/check-tauri-env.mjs",
     "test:launch": "node scripts/test-launch.cjs",
+    "test:steamvr": "node scripts/test-steamvr.cjs",
     "check:installed": "node scripts/check-installed.cjs",
     "test:browser-capture": "node scripts/test-browser-capture.cjs"
   },
@@ -54,6 +55,7 @@
       "electron/ipc.cjs",
       "electron/capture.cjs",
       "electron/vrchat-launch.cjs",
+      "electron/steamvr.cjs",
       "electron/uia-url-worker.ps1",
       "server/**/*",
       "package.json"
