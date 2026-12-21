@@ -28,4 +28,4 @@ node tauri-app/scripts/build.mjs --skip-web
 ```
 
 ## CI 自动打包
-已新增独立工作流 `.github/workflows/tauri-build.yml`（不影响原 `.github/workflows/release.yml` Electron 发版流程），在 `tauri-app/**` 或 `web/**` 更新或手动触发时自动产出 Windows NSIS 安装包与便携目录 artifact。
+已合并进统一工作流 `.github/workflows/release.yml`：每次构建同时产出 Electron 与 Tauri 两版，并在同一个 GitHub Release 里发布（Tauri 产物为 `ListOfWorld_<版本>_x64-setup.exe` 安装包与 `ListOfWorld-tauri-portable-win.zip` 便携包）。推送 `vX.Y.Z` 标签时两者一起作为正式版发布，推送 main 时为 test 预发布版。

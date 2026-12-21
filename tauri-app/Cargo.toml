@@ -1,6 +1,6 @@
 [package]
 name = "listofworld-tauri"
-version = "0.4.4"
+version = "0.4.5"
 description = "ListOfWorld — VRChat 世界收藏管理站 (Tauri + Rust)"
 edition = "2021"
 

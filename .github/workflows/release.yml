@@ -1,6 +1,7 @@
 name: Build and Release
 
-# Two channels:
+# Unified release channel: every run builds both the Electron app and the
+# Tauri (Rust) app, then publishes all artifacts in the same GitHub Release.
 #  1. push to main      -> auto build + prerelease (tag: vX.Y.Z-test.<run_number>)
 #  2. push tag vX.Y.Z   -> stable release (manual)
 on:
@@ -24,6 +25,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'tauri-app -> target'
+
       - name: Determine channel
         id: check
         shell: bash
@@ -46,6 +53,26 @@ jobs:
       - name: Build electron app
         run: npx electron-builder --win --publish never
 
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+
+      - name: Build Tauri NSIS installer
+        working-directory: tauri-app
+        run: cargo tauri build --bundles nsis
+
+      - name: Collect Tauri installer
+        shell: pwsh
+        run: |
+          Copy-Item tauri-app/target/release/bundle/nsis/*.exe release/ -Force
+
+      - name: Build Tauri portable package
+        shell: pwsh
+        run: |
+          node tauri-app/scripts/build.mjs --skip-web --portable
+          Compress-Archive -Path release/tauri-portable/* -DestinationPath release/ListOfWorld-tauri-portable-win.zip -Force
+
       - name: Rename artifacts (test channel)
         if: steps.check.outputs.is_release == 'false'
         shell: pwsh
@@ -65,7 +92,10 @@ jobs:
         if: steps.check.outputs.is_release == 'true'
         shell: bash
         run: |
-          gh release create "v${{ steps.check.outputs.version }}"             --title "ListOfWorld v${{ steps.check.outputs.version }}"             --generate-notes             release/*.exe release/*.zip release/latest.yml
+          gh release create "v${{ steps.check.outputs.version }}" \
+            --title "ListOfWorld v${{ steps.check.outputs.version }}" \
+            --generate-notes \
+            release/*.exe release/*.zip release/latest.yml
         env:
           GH_TOKEN: ${{ github.token }}
 
