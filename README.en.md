@@ -60,7 +60,7 @@
 - **Auto-Close with SteamVR**: When started by SteamVR (`--close-with-steamvr`), the main process monitors `vrserver.exe` via a fault-tolerant state machine and gracefully quits once SteamVR exits. Normal standalone desktop launches remain unaffected.
 
 ### 5. Local Storage & Diagnostics
-- **Atomic Local JSON Storage**: Persists data locally (`userData/data/db.json` in packaged desktop builds, `data/db.json` in dev/web mode) using atomic `tmp + rename` writes and automatic schema/reference healing.
+- **Atomic Local JSON Storage**: Persists data locally (`userData/data/db.json` in packaged desktop builds, `data/db.json` in dev/web mode) using atomic `tmp + rename` writes and automatic schema/reference healing. Packaged Electron and Tauri builds share the same data directory (`%APPDATA%/vrchat-world-collection/data`) and use a cross-process lock so only one version runs at a time.
 - **Operation Log Panel**: Built-in log viewer and `.jsonl` log export (packaged builds prioritize non-system drives or the app installation `logs/` directory).
 
 ---

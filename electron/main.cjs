@@ -4,6 +4,7 @@ const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { hasCloseWithSteamVrArg, createSteamVrWatcher } = require('./steamvr.cjs');
+const { acquireSharedLock, formatBusyMessage } = require('./shared-lock.cjs');
 
 const isDev = !app.isPackaged;
 
@@ -36,6 +37,19 @@ process.env.WEB_DIST_DIR = webDist;
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
+}
+
+// 共享数据目录跨进程互斥：与 Tauri 版同一时间只允许一个版本运行
+// （同一版本的重复启动仍由上面的 Electron 单实例锁负责聚焦已有窗口）
+let sharedLock = null;
+if (gotLock && !isDev) {
+  const lock = acquireSharedLock(dataDir, 'electron');
+  if (!lock.acquired) {
+    dialog.showErrorBox('世界藏书馆', formatBusyMessage(lock.info));
+    app.exit(0);
+  } else {
+    sharedLock = lock;
+  }
 }
 
 let serverHandle = null;
@@ -194,11 +208,17 @@ if (gotLock) app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  if (sharedLock) sharedLock.release();
   if (steamvrWatcher) steamvrWatcher.stop();
   if (capture) capture.stop();
 });
 
+app.on('will-quit', () => {
+  if (sharedLock) sharedLock.release();
+});
+
 app.on('window-all-closed', async () => {
+  if (sharedLock) sharedLock.release();
   if (steamvrWatcher) steamvrWatcher.stop();
   if (capture) capture.stop();
   if (serverHandle?.close) await serverHandle.close();

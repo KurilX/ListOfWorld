@@ -56,6 +56,7 @@
       "electron/capture.cjs",
       "electron/vrchat-launch.cjs",
       "electron/steamvr.cjs",
+      "electron/shared-lock.cjs",
       "electron/uia-url-worker.ps1",
       "server/**/*",
       "package.json"

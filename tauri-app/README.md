@@ -10,7 +10,7 @@
   - `src/vrchat_launch.rs`：命名管道 `\\.\pipe\VRChatURLLaunchPipe` → 注册表 `launch.exe` → 系统协议兜底。
   - `src/steamvr.rs`：`.vrmanifest` / `appconfig.json` / `.vrappconfig` 管理 + ToolHelp32 原生进程快照检测 `vrserver.exe`。
   - `src/logger.rs`：JSONL 追加日志 + 从文件末尾按块倒序读取（避免全量读入大日志文件）。
-- **隔离标识**：`identifier` 为 `com.kurilx.listofworld.tauri`，可与 Electron 版并存测试。
+- **隔离标识**：`identifier` 为 `com.kurilx.listofworld.tauri`，安装目录与注册表项与 Electron 版隔离；打包版数据目录与 Electron 共用 `%APPDATA%/vrchat-world-collection/data`，并通过 `listofworld.lock` 跨进程锁保证同一时间只运行一个版本（后启动的版本会提示“另一个版本正在运行”并退出）。
 
 ## 本地打包与检查
 ```bash

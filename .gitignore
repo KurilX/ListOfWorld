@@ -2,6 +2,7 @@ node_modules/
 web/dist/
 data/db.json
 data/db.json.tmp
+data/listofworld.lock
 *.log
 .DS_Store
 

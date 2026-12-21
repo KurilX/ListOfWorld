@@ -4,6 +4,7 @@ mod api;
 mod capture;
 mod logger;
 mod scraper;
+mod shared_lock;
 mod steamvr;
 mod store;
 mod vrchat;
@@ -15,6 +16,9 @@ use logger::Logger;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use shared_lock::{
+    acquire as acquire_shared_lock, format_busy_message, show_busy_message, LockOutcome, SharedLock,
+};
 use steamvr::{has_close_with_steamvr_arg, SteamVrWatcher};
 use store::Store;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType, WebviewUrl, WebviewWindowBuilder};
@@ -65,6 +69,8 @@ struct RuntimeState {
     steamvr_watcher: Mutex<Option<SteamVrWatcher>>,
     launched_by_steamvr: Mutex<bool>,
     close_with_steamvr: Mutex<bool>,
+    #[allow(dead_code)]
+    shared_lock: SharedLock,
     app_handle: AppHandle,
 }
 
@@ -224,6 +230,11 @@ fn resolve_data_dir(app: &AppHandle) -> PathBuf {
             return local;
         }
     }
+    // 与 Electron 打包版共用同一份数据：%APPDATA%\vrchat-world-collection\data
+    if let Ok(roaming) = std::env::var("APPDATA") {
+        let shared = PathBuf::from(&roaming).join("vrchat-world-collection").join("data");
+        return shared;
+    }
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("data"))
@@ -274,6 +285,18 @@ fn main() {
                 .and_then(|p| p.parent().map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("."));
             let data_dir = resolve_data_dir(&handle);
+            // 共享数据目录跨进程互斥：后启动的版本（Electron 或 Tauri）提示后退出
+            let shared_lock = match acquire_shared_lock(&data_dir) {
+                Ok(LockOutcome::Acquired(lock)) => lock,
+                Ok(LockOutcome::Busy { app, .. }) => {
+                    show_busy_message(&format_busy_message(app.as_deref()));
+                    std::process::exit(0);
+                }
+                Err(err) => {
+                    eprintln!("[shared-lock] 获取数据锁失败: {err}");
+                    std::process::exit(1);
+                }
+            };
             let dist_dir = resolve_dist_dir(&handle);
             let version = env!("CARGO_PKG_VERSION");
 
@@ -361,6 +384,7 @@ fn main() {
                 steamvr_watcher: Mutex::new(None),
                 launched_by_steamvr: Mutex::new(initial_launched_by_steamvr),
                 close_with_steamvr: Mutex::new(close_with_steamvr),
+                shared_lock,
                 app_handle: handle,
             });
             rt_state.sync_steamvr_watcher();

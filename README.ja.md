@@ -60,7 +60,7 @@
 - **SteamVR 終了時に自動終了**：SteamVR 経由で起動された場合（`--close-with-steamvr`）、メインプロセスが `vrserver.exe` の状態を監視し、SteamVR 終了後にウィンドウとローカルサーバーを安全に終了します。通常のデスクトップ手動起動には影響しません。
 
 ### 5. ローカル保存とログ診断
-- **アトミックなローカル JSON 保存**：データはローカル JSON（デスクトップ版は `userData/data/db.json`、開発/Web 版は `data/db.json`）に `tmp + rename` で安全に書き込まれ、起動時の整合性チェックも備えています。
+- **アトミックなローカル JSON 保存**：データはローカル JSON（デスクトップ版は `userData/data/db.json`、開発/Web 版は `data/db.json`）に `tmp + rename` で安全に書き込まれ、起動時の整合性チェックも備えています。パッケージ版の Electron と Tauri は同じデータディレクトリ（`%APPDATA%/vrchat-world-collection/data`）を共有し、クロスプロセスロックにより同時に 1 つのバージョンだけが起動できます。
 - **操作ログパネル**：アプリ内でのログ閲覧および `.jsonl` ログ出力に対応（デスクトップ版は非システムドライブまたはインストール先の `logs/` を優先利用）。
 
 ---

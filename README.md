@@ -60,7 +60,7 @@
 - **退出 SteamVR 自动关闭**：由 SteamVR 拉起（携带 `--close-with-steamvr`）时，主进程会通过状态机监听 `vrserver.exe` 生命周期，在确认 SteamVR 退出后优雅关闭窗口并释放本地服务；平时手动桌面打开不会受到影响。
 
 ### 5. 本地存储与排障友好
-- **本地原子存储**：数据存储在本地 JSON（桌面版为 `%APPDATA%/.../data/db.json`，开发/Web 版为 `data/db.json`），采用临时文件 + `rename` 原子写入，并内置数据自愈校验。
+- **本地原子存储**：数据存储在本地 JSON（桌面版为 `%APPDATA%/.../data/db.json`，开发/Web 版为 `data/db.json`），采用临时文件 + `rename` 原子写入，并内置数据自愈校验。Electron 与 Tauri 打包版共用同一份数据目录（`%APPDATA%/vrchat-world-collection/data`），并通过跨进程锁保证同一时间只运行一个版本。
 - **操作日志面板**：内置操作日志查看器，支持查看/导出 `.jsonl` 运行日志（桌面版优先将日志落盘到非系统盘或安装目录 `logs/`）。
 
 ---
