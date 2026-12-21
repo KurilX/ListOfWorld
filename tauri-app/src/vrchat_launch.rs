@@ -1,0 +1,124 @@
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PIPE_PATH: &str = r"\\.\pipe\VRChatURLLaunchPipe";
+
+const COMMON_VRCHAT_DIRS: &[&str] = &[
+    r"C:\Program Files (x86)\Steam\steamapps\common\VRChat",
+    r"C:\Program Files\Steam\steamapps\common\VRChat",
+    r"D:\SteamLibrary\steamapps\common\VRChat",
+    r"D:\Steam\steamapps\common\VRChat",
+    r"E:\SteamLibrary\steamapps\common\VRChat",
+    r"E:\Steam\steamapps\common\VRChat",
+];
+
+pub fn with_attach(launch_url: &str) -> String {
+    if launch_url.contains("?attach=1") || launch_url.contains("&attach=1") {
+        return launch_url.to_string();
+    }
+    if launch_url.contains('?') {
+        format!("{launch_url}&attach=1")
+    } else {
+        format!("{launch_url}?attach=1")
+    }
+}
+
+fn send_via_pipe(launch_url: &str) -> Result<(), String> {
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(PIPE_PATH)
+        .map_err(|e| format!("pipe-error: {e}"))?;
+    pipe.write_all(launch_url.as_bytes())
+        .map_err(|e| format!("pipe-write-failed: {e}"))?;
+    let _ = pipe.flush();
+    let mut ack = [0u8; 1];
+    pipe.read_exact(&mut ack)
+        .map_err(|e| format!("pipe-closed-without-receipt: {e}"))?;
+    if ack[0] == 1 {
+        Ok(())
+    } else {
+        Err(format!("pipe-rejected: {}", ack[0]))
+    }
+}
+
+fn find_launcher_exe() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Ok(output) = Command::new("reg")
+            .args(["query", r"HKCR\vrchat\shell\open\command", "/ve"])
+            .output()
+        {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if let Ok(re) = regex::Regex::new(r#"(?i)"([^"]*vrchat[^"]*launch\.exe)""#) {
+                    if let Some(cap) = re.captures(&stdout) {
+                        if let Some(m) = cap.get(1) {
+                            let p = PathBuf::from(m.as_str());
+                            if p.exists() {
+                                return Some(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for dir in COMMON_VRCHAT_DIRS {
+        let exe = Path::new(dir).join("launch.exe");
+        if exe.exists() {
+            return Some(exe);
+        }
+    }
+    None
+}
+
+fn send_via_launcher(launch_url: &str) -> Result<String, String> {
+    let launcher = find_launcher_exe().ok_or_else(|| "launch.exe-not-found".to_string())?;
+    let launcher_str = launcher.to_string_lossy().to_string();
+    Command::new(&launcher)
+        .arg(launch_url)
+        .spawn()
+        .map_err(|e| format!("launch.exe-spawn-failed: {e}"))?;
+    Ok(launcher_str)
+}
+
+pub fn launch_vrchat(launch_url: &str) -> Value {
+    let raw = launch_url.trim();
+    if !raw.to_ascii_lowercase().starts_with("vrchat://launch?") {
+        return json!({ "ok": false, "error": "不是有效的 VRChat 启动链接" });
+    }
+    let url = with_attach(raw);
+
+    // 1) Named pipe (zero cold-start)
+    let pipe_err = match send_via_pipe(&url) {
+        Ok(()) => return json!({ "ok": true, "via": "pipe" }),
+        Err(e) => e,
+    };
+
+    // 2) launch.exe + attach=1
+    let launcher_err = match send_via_launcher(&url) {
+        Ok(launcher) => {
+            return json!({ "ok": true, "via": "launcher", "launcher": launcher });
+        }
+        Err(e) => e,
+    };
+
+    // 3) System protocol fallback
+    match open::that(&url) {
+        Ok(()) => json!({
+            "ok": true,
+            "via": "shell",
+            "degraded": true,
+            "detail": format!("管道: {pipe_err} / launch.exe: {launcher_err}")
+        }),
+        Err(e) => {
+            let _ = fs::metadata(&url); // no-op to keep fs imported cleanly if needed
+            json!({ "ok": false, "error": format!("启动失败: {e}") })
+        }
+    }
+}
