@@ -9,6 +9,16 @@
   "permissions": [
     "core:default",
     "core:event:default",
-    "core:window:default"
+    "core:window:default",
+    "allow-copy-text",
+    "allow-read-text",
+    "allow-open-external",
+    "allow-launch-vrchat",
+    "allow-open-log-dir",
+    "allow-read-log-tail",
+    "allow-apply-capture-settings",
+    "allow-get-steamvr-status",
+    "allow-set-steamvr-autolaunch",
+    "allow-apply-steamvr-settings"
   ]
 }

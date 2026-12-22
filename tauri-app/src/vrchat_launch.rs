@@ -48,23 +48,11 @@ fn send_via_pipe(launch_url: &str) -> Result<(), String> {
 fn find_launcher_exe() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        if let Ok(output) = Command::new("reg")
-            .args(["query", r"HKCR\vrchat\shell\open\command", "/ve"])
-            .output()
-        {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if let Ok(re) = regex::Regex::new(r#"(?i)"([^"]*vrchat[^"]*launch\.exe)""#) {
-                    if let Some(cap) = re.captures(&stdout) {
-                        if let Some(m) = cap.get(1) {
-                            let p = PathBuf::from(m.as_str());
-                            if p.exists() {
-                                return Some(p);
-                            }
-                        }
-                    }
-                }
-            }
+        // 1) 先读注册表（官方安装会写 HKCR\vrchat\shell\open\command，
+        //    部分环境只有 HKCU\Software\Classes\vrchat\...），避免依赖
+        //    外部 reg.exe 的输出编码/本地化差异。
+        if let Some(p) = find_launcher_from_registry() {
+            return Some(p);
         }
     }
 
@@ -72,6 +60,99 @@ fn find_launcher_exe() -> Option<PathBuf> {
         let exe = Path::new(dir).join("launch.exe");
         if exe.exists() {
             return Some(exe);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn parse_launch_exe_from_command_line(raw: &str) -> Option<PathBuf> {
+    // 形如："F:\...\VRChat\launch.exe" "%1" %*
+    if let Ok(re) = regex::Regex::new(r#"(?i)"([^"]*launch\.exe)""#) {
+        if let Some(cap) = re.captures(raw) {
+            if let Some(m) = cap.get(1) {
+                let p = PathBuf::from(m.as_str());
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn find_launcher_from_registry() -> Option<PathBuf> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER,
+        KEY_READ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    fn read_default_value(key: HKEY) -> Option<String> {
+        let mut ty = REG_VALUE_TYPE(0);
+        let mut size: u32 = 0;
+        unsafe {
+            if RegQueryValueExW(key, windows::core::PCWSTR::null(), None, Some(&mut ty), None, Some(&mut size))
+                != ERROR_SUCCESS
+            {
+                return None;
+            }
+            if ty != REG_SZ || size == 0 {
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize + 1) / 2 + 1];
+            let mut size2 = (buf.len() * 2) as u32;
+            if RegQueryValueExW(
+                key,
+                windows::core::PCWSTR::null(),
+                None,
+                Some(&mut ty),
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size2),
+            ) != ERROR_SUCCESS
+            {
+                return None;
+            }
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(String::from_utf16_lossy(&buf[..end]))
+        }
+    }
+
+    let subkey: Vec<u16> = "vrchat\\shell\\open\\command\0"
+        .encode_utf16()
+        .collect();
+    for root in [HKEY_CLASSES_ROOT, HKEY_CURRENT_USER] {
+        // HKCU 的协议注册位于 Software\Classes 下，HKCR 是合并视图
+        let full = if root == HKEY_CURRENT_USER {
+            let v: Vec<u16> = "Software\\Classes\\vrchat\\shell\\open\\command\0"
+                .encode_utf16()
+                .collect();
+            v
+        } else {
+            subkey.clone()
+        };
+        let mut key = HKEY::default();
+        let status = unsafe {
+            RegOpenKeyExW(
+                root,
+                windows::core::PCWSTR(full.as_ptr()),
+                0,
+                KEY_READ,
+                &mut key,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            continue;
+        }
+        let value = read_default_value(key);
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        if let Some(value) = value {
+            if let Some(p) = parse_launch_exe_from_command_line(&value) {
+                return Some(p);
+            }
         }
     }
     None
@@ -120,5 +201,22 @@ pub fn launch_vrchat(launch_url: &str) -> Value {
             let _ = fs::metadata(&url); // no-op to keep fs imported cleanly if needed
             json!({ "ok": false, "error": format!("启动失败: {e}") })
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_quoted_launcher_path() {
+        let cmd = r#""F:\SteamLibrary\steamapps\common\VRChat\launch.exe" "%1" %*"#;
+        // 路径可能不存在于测试机，只验证正则能提取到 launch.exe
+        let re = regex::Regex::new(r#"(?i)"([^"]*launch\.exe)""#).unwrap();
+        let cap = re.captures(cmd).expect("should match quoted path");
+        assert_eq!(
+            cap.get(1).unwrap().as_str(),
+            r"F:\SteamLibrary\steamapps\common\VRChat\launch.exe"
+        );
     }
 }
